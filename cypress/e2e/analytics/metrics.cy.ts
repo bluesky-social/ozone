@@ -97,7 +97,8 @@ describe('Report analytics metrics', () => {
     cy.get('[aria-label="Analytics view"] input[value="trends"]').should(
       'be.checked',
     )
-    cy.get('time').should('have.attr', 'datetime', '2026-10-12T11:50:00.000Z')
+    cy.wait('@liveStats')
+    cy.contains('Current backlog updated').should('not.exist')
     cy.get('[data-cy="overview-metrics"]').within(() => {
       expectHighlight('Inbound', '20')
       expectHighlight('Closed', '100')
