@@ -1,12 +1,18 @@
 import { useLabelerAgent } from '@/shell/ConfigurationContext'
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useEffect, useState, type RefObject } from 'react'
 import {
   activityParams,
-  utcToday,
+  fetchModeratorStats,
+  moderatorStatsParams,
+  supportsModeratorLiveRefresh,
   type ModeratorFilters,
+  type ModeratorRange,
 } from './moderatorActivity'
-import type { StatsWindow } from './stats/statsWindow'
 
 let nextSession = 0
 const sessions = new WeakMap<object, number>()
@@ -21,7 +27,7 @@ function sessionForAgent(agent: object) {
 
 export function useModeratorActivity(
   filters: ModeratorFilters,
-  statsWindow: StatsWindow,
+  range: ModeratorRange,
   container: RefObject<HTMLDivElement | null>,
   liveRefresh: boolean,
 ) {
@@ -29,7 +35,7 @@ export function useModeratorActivity(
   const client = useQueryClient()
   // Isolate private history when credentials or the configured server change.
   const session = sessionForAgent(agent)
-  const params = activityParams(filters, statsWindow)
+  const params = activityParams(filters, range)
   const queryKey = ['moderatorActivity', session, params] as const
   const query = useInfiniteQuery({
     queryKey,
@@ -47,20 +53,23 @@ export function useModeratorActivity(
     refetchOnReconnect: false,
   })
   const [now, setNow] = useState(Date.now)
-  const reviewDay = statsWindow.endDate.slice(0, 10)
-  const rolledOver = reviewDay !== utcToday(now)
+  const endTime = Date.parse(range.endDate)
+  const tracksUtcRollover =
+    filters.period !== 'TimeBlock' && filters.period !== 'Custom'
+  const canPoll = liveRefresh && supportsModeratorLiveRefresh(filters.period)
+  const rolledOver = tracksUtcRollover && now >= endTime
   const pageCount = query.data?.pages.length ?? 0
   const { refetch, isFetching, isError } = query
   useEffect(() => {
+    if (!tracksUtcRollover && !canPoll) return
     const timer = setInterval(() => {
       const time = Date.now()
-      setNow(time)
+      if (tracksUtcRollover) setNow(time)
       const root = container.current
       const scroller = root?.closest('[data-analytics-scroll]')
       if (
-        !liveRefresh ||
-        filters.period !== 'Today' ||
-        reviewDay !== utcToday(time) ||
+        !canPoll ||
+        time >= endTime ||
         document.visibilityState !== 'visible' ||
         pageCount !== 1 ||
         isFetching ||
@@ -75,9 +84,9 @@ export function useModeratorActivity(
     }, 30_000)
     return () => clearInterval(timer)
   }, [
-    liveRefresh,
-    filters.period,
-    reviewDay,
+    tracksUtcRollover,
+    canPoll,
+    endTime,
     pageCount,
     isFetching,
     isError,
@@ -98,4 +107,28 @@ export function useModeratorActivity(
     refresh: () => client.resetQueries({ queryKey, exact: true }),
     loadOlder: () => query.fetchNextPage(),
   }
+}
+
+export function useModeratorStats(moderatorDid: string, range: ModeratorRange) {
+  const agent = useLabelerAgent()
+  const params = moderatorStatsParams(moderatorDid, range)
+  return useQuery({
+    queryKey: ['moderatorStats', sessionForAgent(agent), params],
+    queryFn: ({ signal }) =>
+      fetchModeratorStats(
+        params,
+        async (page) => {
+          const { data } = await agent.tools.ozone.report.getHistoricalStats(
+            page,
+            {
+              signal,
+            },
+          )
+          return data
+        },
+        signal,
+      ),
+    refetchInterval: 5 * 60 * 1000,
+    cacheTime: 0,
+  })
 }

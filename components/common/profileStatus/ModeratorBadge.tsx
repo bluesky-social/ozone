@@ -15,6 +15,23 @@ export interface ModeratorBadgeProps {
   onRemove?: () => void
 }
 
+export function useModeratorProfile(did: string, enabled = true) {
+  const labelerAgent = useLabelerAgent()
+  return useQuery({
+    queryKey: ['user', did],
+    queryFn: async () => {
+      const { data } = await labelerAgent.app.bsky.actor.getProfile({
+        actor: did,
+      })
+      return data
+    },
+    enabled,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+    refetchInterval: 5 * 60 * 1000,
+  })
+}
+
 /**
  * Display a user as a chip linking to their repository page. Attempts to
  * enrich with profile data if not provided. When `onRemove` is passed, a
@@ -25,20 +42,7 @@ export function ModeratorBadge({
   profile: profileProp,
   onRemove,
 }: ModeratorBadgeProps) {
-  const labelerAgent = useLabelerAgent()
-  const { data: fetchedProfile } = useQuery({
-    queryKey: ['user', did],
-    queryFn: async () => {
-      const { data } = await labelerAgent.app.bsky.actor.getProfile({
-        actor: did,
-      })
-      return data
-    },
-    enabled: !profileProp,
-    retry: false,
-    staleTime: 5 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
-  })
+  const { data: fetchedProfile } = useModeratorProfile(did, !profileProp)
 
   const profile = profileProp ?? fetchedProfile
 

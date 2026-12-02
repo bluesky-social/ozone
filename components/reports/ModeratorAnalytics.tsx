@@ -1,12 +1,8 @@
 import { ActionButton } from '@/common/buttons'
 import { Checkbox } from '@/common/forms'
 import { LoadMoreButton } from '@/common/LoadMoreButton'
-import { ModeratorBadge } from '@/common/profileStatus/ModeratorBadge'
-import {
-  ArrowLeftIcon,
-  ArrowPathIcon,
-  FunnelIcon,
-} from '@heroicons/react/24/outline'
+import { HelpTooltip } from '@/common/HelpTooltip'
+import { ArrowPathIcon, FunnelIcon } from '@heroicons/react/24/outline'
 import { Card } from '@/common/Card'
 import { TextWithLinks } from '@/common/TextWithLinks'
 import { ModEventItem } from '@/mod-event/EventItem'
@@ -14,22 +10,25 @@ import { ModToolProvider } from '@/mod-event/ModToolContext'
 import { MOD_EVENT_TITLES } from '@/mod-event/constants'
 import Link from 'next/link'
 import { useRef, useState } from 'react'
+import { ModeratorDateRangePicker } from './ModeratorDateRangePicker'
 import { ModeratorDirectory } from './ModeratorDirectory'
 import { ActivityItem } from './ReportActions'
 import {
   activityAccessDenied,
   activityFilterError,
   activityIdentity,
-  moderatorStatsParams,
+  activityParams,
+  moderatorRange,
+  moderatorSummaryDays,
   reportReviewHref,
+  supportsModeratorLiveRefresh,
   type ActivityRow,
   type ModeratorFilters,
+  type ModeratorRange,
 } from './moderatorActivity'
 import { OverviewStats } from './stats/OverviewStats'
 import { summarizeStats } from './stats/reportStats'
-import type { StatsWindow } from './stats/statsWindow'
-import { useHistoricalStats } from './stats/useReportStats'
-import { useModeratorActivity } from './useModeratorActivity'
+import { useModeratorActivity, useModeratorStats } from './useModeratorActivity'
 
 const ACTIVITY_TITLES: Record<string, string> = {
   queueActivity: 'Routed',
@@ -42,23 +41,30 @@ const ACTIVITY_TITLES: Record<string, string> = {
 }
 const EVENT_TITLES: Record<string, string> = MOD_EVENT_TITLES
 const linkClass = 'text-blue-600 hover:underline dark:text-blue-400'
+const summaryDateFormatter = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'long',
+  timeZone: 'UTC',
+})
 
 export function ModeratorAnalytics({
   filters,
   onChange,
-  window,
-  onCurrentPeriod,
+  reviewTime,
+  onReviewTimeChange,
 }: {
   filters: ModeratorFilters
-  onChange: (filters: ModeratorFilters) => void
-  window: StatsWindow
-  onCurrentPeriod: () => void
+  onChange: (update: (current: ModeratorFilters) => ModeratorFilters) => void
+  reviewTime: number
+  onReviewTimeChange: (period: ModeratorFilters['period'], time: number) => void
 }) {
   const container = useRef<HTMLElement>(null)
   const [liveRefresh, setLiveRefresh] = useState(false)
+  const range = moderatorRange(filters, reviewTime)
   const error = activityFilterError(filters)
   const selectModerator = (did: string) => {
-    onChange({ ...filters, moderatorDid: did })
+    if (filters.period === 'TimeBlock')
+      onReviewTimeChange('TimeBlock', Date.now())
+    onChange((current) => ({ ...current, moderatorDid: did }))
     container.current?.closest('[data-analytics-scroll]')?.scrollTo({ top: 0 })
   }
   return (
@@ -72,46 +78,67 @@ export function ModeratorAnalytics({
           onSelect={selectModerator}
           queueId={filters.memberQueueId}
           onQueueChange={(memberQueueId) =>
-            onChange({ ...filters, memberQueueId })
+            onChange((current) => ({ ...current, memberQueueId }))
           }
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-3">
-            <ActionButton
-              appearance="outlined"
-              size="sm"
-              onClick={() => selectModerator('')}
-            >
-              <ArrowLeftIcon className="mr-1 h-4 w-4" />
-              Back to moderators
-            </ActionButton>
-            <ModeratorBadge did={filters.moderatorDid} />
-          </div>
-          <ModeratorSummary
-            key={filters.moderatorDid}
-            moderatorDid={filters.moderatorDid}
-            window={window}
-          />
+          {range && (
+            <ModeratorSummary
+              moderatorDid={filters.moderatorDid}
+              range={range}
+            />
+          )}
           <div className="mx-auto w-full max-w-3xl space-y-5">
-            <h2 className="font-semibold">Activity history</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="font-semibold">Activity history</h2>
+              <HelpTooltip
+                label="About activity history"
+                content="Includes this moderator’s report activity and moderation events across all queues within the selected time range. Activity types narrows the list. Automated activity is excluded. Timestamps are shown in UTC."
+              />
+            </div>
             <ActivityFilters
+              key={filters.moderatorDid}
               filters={filters}
               onChange={onChange}
+              range={range}
+              onRangeChange={(nextRange) => {
+                onChange((current) => {
+                  if (
+                    current.moderatorDid !== filters.moderatorDid ||
+                    current.period !== filters.period ||
+                    current.range?.startDate !== filters.range?.startDate ||
+                    current.range?.endDate !== filters.range?.endDate
+                  )
+                    return current
+                  return { ...current, period: 'Custom', range: nextRange }
+                })
+              }}
+              onReset={() => {
+                onReviewTimeChange('TimeBlock', Date.now())
+                onChange((current) => ({
+                  ...current,
+                  period: 'TimeBlock',
+                  range: undefined,
+                  types: [],
+                }))
+              }}
               liveRefresh={liveRefresh}
               onLiveRefreshChange={setLiveRefresh}
             />
             {error ? (
               <p role="alert">{error}</p>
-            ) : (
+            ) : range ? (
               <ModeratorActivityHistory
-                key={JSON.stringify([filters, window.endDate])}
+                key={JSON.stringify(activityParams(filters, range))}
                 filters={filters}
-                window={window}
+                range={range}
                 liveRefresh={liveRefresh}
-                onCurrentPeriod={onCurrentPeriod}
+                onCurrentPeriod={() =>
+                  onReviewTimeChange(filters.period, Date.now())
+                }
               />
-            )}
+            ) : null}
           </div>
         </>
       )}
@@ -121,16 +148,20 @@ export function ModeratorAnalytics({
 
 function ModeratorSummary({
   moderatorDid,
-  window,
+  range,
 }: {
   moderatorDid: string
-  window: StatsWindow
+  range: ModeratorRange
 }) {
-  const query = useHistoricalStats(moderatorStatsParams(moderatorDid, window), {
-    refetchInterval: 5 * 60 * 1000,
-  })
-  const rows = query.data?.stats ?? []
+  const query = useModeratorStats(moderatorDid, range)
+  const rows = query.data ?? []
   const summary = summarizeStats(rows)
+  const { days, firstDay, lastDay } = moderatorSummaryDays(range)
+  const firstDate = summaryDateFormatter.format(new Date(firstDay))
+  const includedDates =
+    firstDay === lastDay
+      ? firstDate
+      : `${firstDate} to ${summaryDateFormatter.format(new Date(lastDay))}`
   const latest = rows
     .flatMap((row) => (row.computedAt ? [row.computedAt] : []))
     .sort()
@@ -144,11 +175,16 @@ function ModeratorSummary({
   ] as const
   return (
     <div className="space-y-3">
-      <h2 className="font-semibold">Report statistics · All queues</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="font-semibold">Summary</h2>
+        <HelpTooltip
+          label="Summary date coverage"
+          content={`Includes ${includedDates} (UTC). Summary stats cover full days.`}
+        />
+      </div>
       <OverviewStats
         {...summary}
         rows={rows}
-        periodLabel={window.label}
         showPending={false}
         lastUpdated={latest}
         isLoading={query.isLoading}
@@ -157,12 +193,12 @@ function ModeratorSummary({
       />
       {!query.isLoading &&
         !query.isError &&
-        coverage.some(([, days]) => (days ?? 0) < window.days) && (
+        coverage.some(([, covered]) => (covered ?? 0) < days) && (
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Partial coverage:{' '}
             {coverage
               .map(
-                ([label, days]) => `${label}: ${days ?? 0}/${window.days} days`,
+                ([label, covered]) => `${label}: ${covered ?? 0}/${days} days`,
               )
               .join(' · ')}
             .
@@ -175,15 +211,24 @@ function ModeratorSummary({
 function ActivityFilters({
   filters,
   onChange,
+  range,
+  onRangeChange,
+  onReset,
   liveRefresh,
   onLiveRefreshChange,
 }: {
   filters: ModeratorFilters
-  onChange: (filters: ModeratorFilters) => void
+  onChange: (update: (current: ModeratorFilters) => ModeratorFilters) => void
+  range?: ModeratorRange
+  onRangeChange: (range: ModeratorRange) => void
+  onReset: () => void
   liveRefresh: boolean
   onLiveRefreshChange: (enabled: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [rangeResetCount, setRangeResetCount] = useState(0)
+  const canLiveRefresh = supportsModeratorLiveRefresh(filters.period)
+  const isLiveRefreshing = canLiveRefresh && liveRefresh
   const groups = [
     { title: 'Report activities', types: Object.entries(ACTIVITY_TITLES) },
     {
@@ -195,7 +240,13 @@ function ActivityFilters({
   ]
   return (
     <div aria-label="Activity filters" className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <ModeratorDateRangePicker
+        key={rangeResetCount}
+        period={filters.period}
+        range={range}
+        onRangeChange={onRangeChange}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <ActionButton
           appearance="outlined"
           size="sm"
@@ -209,42 +260,43 @@ function ActivityFilters({
             ? `${filters.types.length} selected`
             : 'All types'}
         </ActionButton>
-        <ActionButton
-          appearance="outlined"
-          size="sm"
-          disabled={!filters.types.length}
-          onClick={() => onChange({ ...filters, types: [] })}
-        >
-          Reset Filters
-        </ActionButton>
-        <ActionButton
-          appearance={
-            liveRefresh && filters.period === 'Today' ? 'primary' : 'outlined'
-          }
-          size="sm"
-          className="ml-auto"
-          aria-label="Live refresh"
-          aria-pressed={liveRefresh && filters.period === 'Today'}
-          disabled={filters.period !== 'Today'}
-          title={
-            filters.period !== 'Today'
-              ? 'Live refresh is available for Today'
-              : liveRefresh
-                ? 'Pause live refresh'
-                : 'Enable live refresh'
-          }
-          onClick={() => onLiveRefreshChange(!liveRefresh)}
-        >
-          <ArrowPathIcon
-            className={`h-5 w-5 ${liveRefresh && filters.period === 'Today' ? 'motion-safe:animate-spin motion-safe:[animation-duration:3s]' : ''}`}
-            aria-hidden="true"
-          />
-        </ActionButton>
+        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+          <ActionButton
+            appearance="outlined"
+            size="sm"
+            onClick={() => {
+              setRangeResetCount((count) => count + 1)
+              onReset()
+            }}
+          >
+            Reset
+          </ActionButton>
+          <ActionButton
+            appearance={isLiveRefreshing ? 'primary' : 'outlined'}
+            size="sm"
+            aria-label="Live refresh"
+            aria-pressed={isLiveRefreshing}
+            disabled={!canLiveRefresh}
+            title={
+              !canLiveRefresh
+                ? 'Live refresh is unavailable for this date range'
+                : liveRefresh
+                  ? 'Pause live refresh'
+                  : 'Enable live refresh'
+            }
+            onClick={() => onLiveRefreshChange(!liveRefresh)}
+          >
+            <ArrowPathIcon
+              className={`h-5 w-5 ${isLiveRefreshing ? 'motion-safe:animate-spin motion-safe:[animation-duration:3s]' : ''}`}
+              aria-hidden="true"
+            />
+          </ActionButton>
+        </div>
       </div>
       {open && (
         <Card id="moderator-activity-filters" className="px-5 py-3">
           <p className="mb-3 text-xs text-gray-500 dark:text-gray-400">
-            Activity types filter the history only. Statistics above cover all
+            Activity types filter the history only. Summary stats cover all
             activity types and all queues for the selected period.
           </p>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -267,12 +319,12 @@ function ActivityFilters({
                       label={label}
                       checked={filters.types.includes(value)}
                       onChange={(event) =>
-                        onChange({
-                          ...filters,
+                        onChange((current) => ({
+                          ...current,
                           types: event.target.checked
-                            ? [...filters.types, value]
-                            : filters.types.filter((type) => type !== value),
-                        })
+                            ? [...current.types, value]
+                            : current.types.filter((type) => type !== value),
+                        }))
                       }
                     />
                   ))}
@@ -288,17 +340,17 @@ function ActivityFilters({
 
 function ModeratorActivityHistory({
   filters,
-  window,
+  range,
   liveRefresh,
   onCurrentPeriod,
 }: {
   filters: ModeratorFilters
-  window: StatsWindow
+  range: ModeratorRange
   liveRefresh: boolean
   onCurrentPeriod: () => void
 }) {
   const container = useRef<HTMLDivElement>(null)
-  const query = useModeratorActivity(filters, window, container, liveRefresh)
+  const query = useModeratorActivity(filters, range, container, liveRefresh)
   if (activityAccessDenied(query.error))
     return (
       <p role="alert">

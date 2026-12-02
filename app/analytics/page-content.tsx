@@ -1,4 +1,5 @@
 'use client'
+import { useModeratorProfile } from '@/common/profileStatus/ModeratorBadge'
 import { REPORT_CATEGORIES } from '@/reports/stats'
 import { OverviewActivity } from '@/reports/stats/OverviewActivity'
 import { OverviewStats } from '@/reports/stats/OverviewStats'
@@ -9,6 +10,7 @@ import { StatsTable } from '@/reports/stats/StatsTable'
 import { ModeratorAnalytics } from '@/reports/ModeratorAnalytics'
 import {
   readModeratorFilters,
+  utcToday,
   writeModeratorFilters,
   type ModeratorFilters,
 } from '@/reports/moderatorActivity'
@@ -22,7 +24,8 @@ import {
 import { useStatsWindow } from '@/reports/stats/useStatsWindow'
 import { useLiveStats } from '@/reports/stats/useReportStats'
 import { Tab, TabGroup, TabList, TabPanel, TabPanels } from '@headlessui/react'
-import { useCallback, useMemo, useState } from 'react'
+import { ArrowLeftIcon } from '@heroicons/react/24/solid'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useInterval, useTitle } from 'react-use'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -38,6 +41,7 @@ export function AnalyticsPageContent() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
+  const panels = useRef<HTMLDivElement>(null)
   const canViewModeratorActivity = usePermission('canViewModeratorActivity')
   const tabs = canViewModeratorActivity
     ? [...ANALYTICS_TABS, { key: 'moderators', label: 'Moderators' }]
@@ -53,37 +57,53 @@ export function AnalyticsPageContent() {
     router.push(`${pathname}?${params.toString()}`, { scroll: false })
   }
   const [dashboardPeriod, setDashboardPeriod] = useState<StatsPeriod>('Today')
-  const [reviewDay, setReviewDay] = useState(() =>
-    new Date().toISOString().slice(0, 10),
-  )
+  const [initialReviewTime] = useState(Date.now)
+  const [reviewTimes, setReviewTimes] = useState<
+    Partial<Record<ModeratorFilters['period'], number>>
+  >({})
   const moderatorFilters = useMemo(
     () => readModeratorFilters(searchParams),
     [searchParams],
   )
+  useEffect(() => {
+    if (!moderatorsActive || moderatorFilters.period !== 'TimeBlock') return
+
+    const url = new URL(window.location.href)
+    if (
+      url.pathname !== pathname ||
+      url.searchParams.get('tab') !== 'moderators' ||
+      !url.searchParams.has('period') ||
+      readModeratorFilters(url.searchParams).period !== 'TimeBlock'
+    )
+      return
+
+    url.searchParams.delete('period')
+    window.history.replaceState(null, '', url)
+  }, [moderatorsActive, moderatorFilters.period, pathname, searchParams])
   const updateModeratorFilters = useCallback(
-    (filters: ModeratorFilters) => {
-      const params = writeModeratorFilters(searchParams, filters)
-      router.push(`${pathname}?${params.toString()}`, {
-        scroll: false,
-      })
+    (update: (current: ModeratorFilters) => ModeratorFilters) => {
+      if (window.location.pathname !== pathname) return
+      const params = new URLSearchParams(window.location.search)
+      if (params.get('tab') !== 'moderators') return
+      const current = readModeratorFilters(params)
+      const next = update(current)
+      if (next === current) return
+      const search = writeModeratorFilters(params, next).toString()
+      if (search !== params.toString()) {
+        window.history.pushState(
+          null,
+          '',
+          `${pathname}?${search}${window.location.hash}`,
+        )
+      }
     },
-    [searchParams, pathname, router],
+    [pathname],
   )
-  const period = moderatorsActive ? moderatorFilters.period : dashboardPeriod
-  const setPeriod = (period: StatsPeriod) => {
-    if (moderatorsActive) {
-      setReviewDay(new Date().toISOString().slice(0, 10))
-      updateModeratorFilters({ ...moderatorFilters, period })
-    } else setDashboardPeriod(period)
-  }
-  const [today, setToday] = useState(() =>
-    new Date().toISOString().slice(0, 10),
-  )
-  useInterval(() => setToday(new Date().toISOString().slice(0, 10)), 60_000)
-  const windowDay = moderatorsActive ? reviewDay : today
-  const window = useMemo(
-    () => getStatsWindow(period, windowDay),
-    [period, windowDay],
+  const [today, setToday] = useState(utcToday)
+  useInterval(() => setToday(utcToday()), 60_000)
+  const dashboardWindow = useMemo(
+    () => getStatsWindow(dashboardPeriod, today),
+    [dashboardPeriod, today],
   )
   const { data: currentStats } = useLiveStats(undefined, {
     enabled: !moderatorsActive,
@@ -101,44 +121,55 @@ export function AnalyticsPageContent() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-gray-900 dark:text-gray-100">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
-        <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-          Analytics
-        </h1>
-        <div className="flex flex-wrap items-center gap-3">
-          {!moderatorsActive &&
-            period === 'Today' &&
-            currentStats?.lastUpdated && (
-              <span
-                data-cy="stats-updated-at"
-                className="text-xs text-gray-500 dark:text-gray-400"
-                title={new Date(currentStats.lastUpdated).toLocaleString()}
+      <div className="flex shrink-0 flex-col justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-6 lg:px-8">
+        {moderatorsActive && moderatorFilters.moderatorDid ? (
+          <ModeratorHeading
+            did={moderatorFilters.moderatorDid}
+            href={`${pathname}?${writeModeratorFilters(searchParams, {
+              ...moderatorFilters,
+              moderatorDid: '',
+            }).toString()}`}
+            onBack={() => panels.current?.scrollTo({ top: 0 })}
+          />
+        ) : (
+          <h1 className="text-xl font-semibold">Analytics</h1>
+        )}
+        <div className="flex h-9 items-center justify-end gap-3">
+          {!moderatorsActive && (
+            <>
+              {dashboardPeriod === 'Today' && currentStats?.lastUpdated && (
+                <span
+                  data-cy="stats-updated-at"
+                  className="min-w-0 truncate text-xs text-gray-500 dark:text-gray-400"
+                  title={new Date(currentStats.lastUpdated).toLocaleString()}
+                >
+                  Updated{' '}
+                  {new Date(currentStats.lastUpdated).toLocaleTimeString(
+                    undefined,
+                    { hour: 'numeric', minute: '2-digit' },
+                  )}
+                </span>
+              )}
+              <div
+                role="group"
+                aria-label="Statistics period"
+                className="flex shrink-0 rounded-full bg-gray-100 p-1 dark:bg-slate-800"
               >
-                Updated{' '}
-                {new Date(currentStats.lastUpdated).toLocaleTimeString(
-                  undefined,
-                  { hour: 'numeric', minute: '2-digit' },
-                )}
-              </span>
-            )}
-          <div
-            role="group"
-            aria-label="Statistics period"
-            className="flex rounded-full bg-gray-100 p-1 dark:bg-slate-800"
-          >
-            {STATS_PERIODS.map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={period === value}
-                title={value === 'QTD' ? 'Quarter to date' : undefined}
-                onClick={() => setPeriod(value)}
-                className={`rounded-full px-3 py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 sm:px-4 ${period === value ? 'bg-white font-semibold text-gray-900 shadow-sm dark:bg-slate-600 dark:text-gray-100' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'}`}
-              >
-                {value}
-              </button>
-            ))}
-          </div>
+                {STATS_PERIODS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={dashboardPeriod === value}
+                    title={value === 'QTD' ? 'Quarter to date' : undefined}
+                    onClick={() => setDashboardPeriod(value)}
+                    className={`rounded-full px-3 py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 sm:px-4 ${dashboardPeriod === value ? 'bg-white font-semibold text-gray-900 shadow-sm dark:bg-slate-600 dark:text-gray-100' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'}`}
+                  >
+                    {value}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -161,20 +192,21 @@ export function AnalyticsPageContent() {
           ))}
         </TabList>
         <TabPanels
+          ref={panels}
           data-analytics-scroll
           className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8"
         >
           <TabPanel className="[&:focus:not(:focus-visible)]:outline-none">
-            <Overview window={window} />
+            <Overview window={dashboardWindow} />
           </TabPanel>
           <TabPanel className="[&:focus:not(:focus-visible)]:outline-none">
-            <QueueStatsTable window={window} />
+            <QueueStatsTable window={dashboardWindow} />
           </TabPanel>
           <TabPanel className="[&:focus:not(:focus-visible)]:outline-none">
             <StatsTable
               grouping="category"
               groups={REPORT_CATEGORIES}
-              window={window}
+              window={dashboardWindow}
             />
           </TabPanel>
           {canViewModeratorActivity && (
@@ -182,15 +214,49 @@ export function AnalyticsPageContent() {
               <ModeratorAnalytics
                 filters={moderatorFilters}
                 onChange={updateModeratorFilters}
-                window={window}
-                onCurrentPeriod={() =>
-                  setReviewDay(new Date().toISOString().slice(0, 10))
+                reviewTime={
+                  reviewTimes[moderatorFilters.period] ?? initialReviewTime
+                }
+                onReviewTimeChange={(period, time) =>
+                  setReviewTimes((previous) => ({
+                    ...previous,
+                    [period]: time,
+                  }))
                 }
               />
             </TabPanel>
           )}
         </TabPanels>
       </TabGroup>
+    </div>
+  )
+}
+
+function ModeratorHeading({
+  did,
+  href,
+  onBack,
+}: {
+  did: string
+  href: string
+  onBack: () => void
+}) {
+  const { data: profile } = useModeratorProfile(did)
+  const name = profile?.displayName || profile?.handle || did
+  return (
+    <div className="flex min-w-0 items-center gap-4">
+      <Link
+        href={href}
+        scroll={false}
+        onClick={onBack}
+        aria-label="Back to moderators"
+        className="shrink-0 text-gray-700 dark:text-gray-100"
+      >
+        <ArrowLeftIcon className="h-4 w-4" aria-hidden="true" />
+      </Link>
+      <h1 className="truncate text-xl font-semibold" title={name}>
+        {name}
+      </h1>
     </div>
   )
 }
