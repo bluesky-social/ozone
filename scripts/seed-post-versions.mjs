@@ -2,11 +2,17 @@
 
 /*
  * Seeds edited and reported posts into a local atproto dev-env, for working on
- * the post versions UI before app.bsky.feed.getPostVersions exists.
+ * the post versions UI.
  *
- * The dev-env's data plane applies edits but keeps no history, so the earlier
- * versions are written to public/dev-fixtures/post-versions.json, which the UI
- * reads when NEXT_PUBLIC_MOCK_POST_VERSIONS=true.
+ * With a dev-env that has post versions (bluesky-social/atproto#6012), the UI
+ * reads the versions from app.bsky.feed.getPostVersions. For an older dev-env,
+ * the earlier versions are also written to
+ * public/dev-fixtures/post-versions.json, which the UI reads instead when
+ * NEXT_PUBLIC_MOCK_POST_VERSIONS=true. Only the fixture has the fake
+ * per-version counts.
+ *
+ * Edits are only accepted within about five minutes of posting, so each
+ * scenario edits its post right away.
  *
  * Usage:
  *   node scripts/seed-post-versions.mjs           # all scenarios, new fixture

@@ -4,6 +4,7 @@ import { classNames } from '@/lib/util'
 import { AppBskyFeedDefs } from '@atproto/api'
 import Link from 'next/link'
 import { LoadMore } from '../LoadMore'
+import { EditedMarker } from '../postVersions/EditedMarker'
 import { extractEmbeds } from './helpers'
 import { ReplyParent } from './ReplyParent'
 import { EmbedRenderer } from './PostsFeed'
@@ -85,6 +86,7 @@ export function PostAsRow({
           <dt className="sr-only sm:hidden">Date</dt>
           <dd className="mt-1 truncate text-gray-500 dark:text-gray-50 sm:hidden">
             {new Date(item.post.indexedAt).toLocaleString()}
+            <EditedMarker post={item.post} />
           </dd>
         </dl>
       </td>
@@ -94,6 +96,7 @@ export function PostAsRow({
       </td>
       <td className="hidden px-3 py-4 text-sm text-gray-500 dark:text-gray-50 sm:table-cell whitespace-nowrap">
         {new Date(item.post.indexedAt).toLocaleString()}
+        <EditedMarker post={item.post} />
       </td>
       <td className="py-4 pl-3 pr-4 text-right text-sm font-medium sm:pr-6">
         <Link

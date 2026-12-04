@@ -38,13 +38,53 @@ export function usePostVersions(uri: string | undefined) {
       if (MOCK_POST_VERSIONS) {
         return getMockPostVersions(labelerAgent, uri)
       }
-      /*
-       * TODO: call labelerAgent.app.bsky.feed.getPostVersions({ uri }) once
-       * the lexicon is published (APP-3946) and Ozone proxies it (APP-4017).
-       */
-      return []
+      return getPostVersions(labelerAgent, uri)
     },
   })
+}
+
+/**
+ * Calls `app.bsky.feed.getPostVersions` through Ozone, which proxies it to the
+ * AppView with its own credentials, so taken-down posts still resolve.
+ *
+ * TODO: switch to `agent.app.bsky.feed.getPostVersions` once `@atproto/api`
+ * has the method. Until then, go through the agent's fetch handler, which
+ * still adds the labeler proxy header.
+ */
+async function getPostVersions(
+  agent: Agent,
+  uri: string,
+): Promise<PostVersion[]> {
+  const res = await agent.fetchHandler(
+    `/xrpc/app.bsky.feed.getPostVersions?${new URLSearchParams({ uri })}`,
+    { method: 'GET' },
+  )
+  // Missing or deleted posts, and Ozone or AppView versions without the
+  // endpoint, all mean there are no versions to show.
+  if (!res.ok) return []
+  const data: { versions?: PostVersion[] } = await res.json()
+  // The AppView returns versions newest first.
+  return [...(data.versions ?? [])].reverse()
+}
+
+/**
+ * When the post was last edited, from `postView.editedAt`. With mock versions
+ * on, falls back to the fixture, but only for the fixture's current version,
+ * so earlier versions stay unmarked as they would with real data.
+ */
+export function useEditedAt(post: AppBskyFeedDefs.PostView) {
+  const editedAt = post['editedAt']
+  const hasEditedAt = typeof editedAt === 'string'
+  const { data: fixture } = useQuery({
+    retry: false,
+    enabled: MOCK_POST_VERSIONS && !hasEditedAt,
+    staleTime: Infinity,
+    queryKey: ['postVersionsFixture'],
+    queryFn: fetchMockFixture,
+  })
+  if (hasEditedAt) return editedAt
+  const current = fixture?.[post.uri]?.versions.at(-1)
+  return current?.cid === post.cid ? current.editedAt : undefined
 }
 
 /**
@@ -118,6 +158,13 @@ type MockVersion = {
   quoteCount?: number
 }
 
+type MockFixture = Record<string, { versions: MockVersion[] } | undefined>
+
+async function fetchMockFixture(): Promise<MockFixture> {
+  const res = await fetch(MOCK_FIXTURE_PATH)
+  return res.ok ? res.json() : {}
+}
+
 /**
  * Builds versions from `public/dev-fixtures/post-versions.json`, which the
  * dev-env seed script writes. The local data plane keeps no history, so the
@@ -128,13 +175,7 @@ async function getMockPostVersions(
   agent: Agent,
   uri: string,
 ): Promise<PostVersion[]> {
-  const res = await fetch(MOCK_FIXTURE_PATH)
-  if (!res.ok) return []
-  const fixture = (await res.json()) as Record<
-    string,
-    { versions: MockVersion[] } | undefined
-  >
-  const mock = fixture[uri]
+  const mock = (await fetchMockFixture())[uri]
   if (!mock) return []
 
   const { data } = await agent.app.bsky.feed.getPostThread({ uri, depth: 0 })
