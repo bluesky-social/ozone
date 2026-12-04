@@ -4,32 +4,24 @@
  * Seeds edited and reported posts into a local atproto dev-env, for working on
  * the post versions UI.
  *
- * With a dev-env that has post versions (bluesky-social/atproto#6012), the UI
- * reads the versions from app.bsky.feed.getPostVersions. For an older dev-env,
- * the earlier versions are also written to
- * public/dev-fixtures/post-versions.json, which the UI reads instead when
- * NEXT_PUBLIC_MOCK_POST_VERSIONS=true. Only the fixture has the fake
- * per-version counts.
- *
- * Edits are only accepted within about five minutes of posting, so each
- * scenario edits its post right away.
+ * Edits are only accepted within five minutes of posting, so each scenario
+ * edits its post right away.
  *
  * Usage:
- *   node scripts/seed-post-versions.mjs           # all scenarios, new fixture
- *   node scripts/seed-post-versions.mjs both      # scenarios matching "both", added to the fixture
+ *   node scripts/seed-post-versions.mjs           # all scenarios
+ *   node scripts/seed-post-versions.mjs both      # scenarios matching "both"
  *
  * Env:
  *   DEV_ENV_URL    dev-env introspection server (default http://localhost:2581)
  *   ATPROTO_PATH   atproto checkout, for a test image (default ../atproto)
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AtpAgent } from '@atproto/api'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const FIXTURE = resolve(root, 'public/dev-fixtures/post-versions.json')
 const IMAGE = resolve(
   process.env.ATPROTO_PATH ?? resolve(root, '../atproto'),
   'packages/dev-env/assets/key-landscape-small.jpg',
@@ -38,8 +30,6 @@ const DEV_ENV_URL = process.env.DEV_ENV_URL ?? 'http://localhost:2581'
 
 const only = process.argv[2]?.toLowerCase()
 const services = await (await fetch(DEV_ENV_URL)).json()
-const fixture =
-  only && existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : {}
 
 async function login(identifier, password) {
   const agent = new AtpAgent({ service: services.pds.url })
@@ -55,16 +45,15 @@ const users = {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function getIndexedAt(uri) {
+async function waitForIndexing(uri) {
   for (let i = 0; i < 20; i++) {
     const res = await fetch(
       `${services.bsky.url}/xrpc/app.bsky.feed.getPosts?uris=${encodeURIComponent(uri)}`,
     )
     const body = await res.json()
-    if (body.posts?.[0]) return body.posts[0].indexedAt
+    if (body.posts?.[0]) return
     await sleep(250)
   }
-  return new Date().toISOString()
 }
 
 async function report(reporter, uri, cid, reasonType, reason) {
@@ -78,8 +67,7 @@ async function report(reporter, uri, cid, reasonType, reason) {
 }
 
 /**
- * Creates a post, reports v1, edits it to v2, then reports v2. `counts` are
- * fake per-version engagement counts for the fixture.
+ * Creates a post, reports v1, edits it to v2, then reports v2.
  */
 async function scenario({
   name,
@@ -88,7 +76,6 @@ async function scenario({
   v2,
   reportsV1 = [],
   reportsV2 = [],
-  counts,
 }) {
   if (only && !name.toLowerCase().includes(only)) return
   const agent = users[author]
@@ -101,7 +88,7 @@ async function scenario({
     record: r1,
   })
   const { uri, cid: cid1 } = created
-  const indexedAt = await getIndexedAt(uri)
+  await waitForIndexing(uri)
   for (const [reporter, type, reason] of reportsV1) {
     await report(reporter, uri, cid1, type, reason)
   }
@@ -114,18 +101,10 @@ async function scenario({
     swapRecord: cid1,
     record: r2,
   })
-  const editedAt = new Date().toISOString()
   for (const [reporter, type, reason] of reportsV2) {
     await report(reporter, uri, edited.cid, type, reason)
   }
 
-  fixture[uri] = {
-    name,
-    versions: [
-      { cid: cid1, record: r1, indexedAt, ...counts[0] },
-      { cid: edited.cid, record: r2, indexedAt, editedAt, ...counts[1] },
-    ],
-  }
   console.log(
     `${name}\n  http://localhost:3000/repositories/${uri.replace('at://', '')}`,
   )
@@ -144,10 +123,6 @@ await scenario({
     ['bob', 'reasonRude', 'calling people idiots'],
     ['carla', 'reasonRude', 'harassment'],
   ],
-  counts: [
-    { likeCount: 14, repostCount: 3, replyCount: 9, quoteCount: 2 },
-    { likeCount: 2, repostCount: 0, replyCount: 1, quoteCount: 0 },
-  ],
 })
 
 await scenario({
@@ -160,10 +135,6 @@ await scenario({
     text: "They're going to announce the new park opening tomorrow! Free entry for everyone",
   }),
   reportsV2: [['bob', 'reasonMisleading', 'not free, there is a fee']],
-  counts: [
-    { likeCount: 4, repostCount: 1, replyCount: 0, quoteCount: 0 },
-    { likeCount: 31, repostCount: 6, replyCount: 3, quoteCount: 1 },
-  ],
 })
 
 await scenario({
@@ -171,10 +142,6 @@ await scenario({
   author: 'bob',
   v1: () => ({ text: 'Big announcement coming at 5pm, stay tuned 👀' }),
   v2: () => ({ text: 'Big announcement coming at 6pm, stay tuned 👀' }),
-  counts: [
-    { likeCount: 7, repostCount: 0, replyCount: 2, quoteCount: 0 },
-    { likeCount: 12, repostCount: 2, replyCount: 0, quoteCount: 0 },
-  ],
 })
 
 await scenario({
@@ -191,10 +158,6 @@ await scenario({
     ['bob', 'reasonSpam', 'scam'],
   ],
   reportsV2: [['alice', 'reasonSpam', 'still a scam after the edit']],
-  counts: [
-    { likeCount: 3, repostCount: 8, replyCount: 40, quoteCount: 1 },
-    { likeCount: 1, repostCount: 2, replyCount: 6, quoteCount: 0 },
-  ],
 })
 
 if (existsSync(IMAGE)) {
@@ -226,15 +189,7 @@ if (existsSync(IMAGE)) {
       },
     }),
     reportsV1: [['carla', 'reasonOther', 'no alt text, inaccessible']],
-    counts: [
-      { likeCount: 22, repostCount: 1, replyCount: 4, quoteCount: 0 },
-      { likeCount: 5, repostCount: 0, replyCount: 0, quoteCount: 0 },
-    ],
   })
 } else {
   console.log(`Skipping the alt text scenario: no test image at ${IMAGE}`)
 }
-
-mkdirSync(dirname(FIXTURE), { recursive: true })
-writeFileSync(FIXTURE, JSON.stringify(fixture, null, 2))
-console.log(`\nWrote ${Object.keys(fixture).length} posts to ${FIXTURE}`)

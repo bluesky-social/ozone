@@ -226,16 +226,6 @@ function PostCard({
   isAuthorDeactivated?: boolean
 }) {
   const labelerAgent = useLabelerAgent()
-  const { data: versions } = usePostVersions(uri)
-  const isEdited = isEditedPost(versions)
-  const { data: reportedCids } = useReportedCids(uri, isEdited)
-  const [selectedCid, setSelectedCid] = useState<string>()
-  const viewingCid =
-    selectedCid ??
-    (isEdited && versions
-      ? getDefaultVersionCid(versions, reportedCids)
-      : undefined)
-
   const { error, data } = useQuery({
     retry: false,
     queryKey: ['postCard', { uri }],
@@ -247,6 +237,25 @@ function PostCard({
       return post
     },
   })
+
+  /*
+   * Only look up versions for edited posts, so a page of report cards doesn't
+   * make a request per post. Taken-down posts fail getPostThread, but
+   * getPostVersions still returns them through Ozone.
+   */
+  const mayBeEdited =
+    !!error ||
+    (AppBskyFeedDefs.isThreadViewPost(data?.thread) &&
+      !!data.thread.post.editedAt)
+  const { data: versions } = usePostVersions(uri, mayBeEdited)
+  const isEdited = isEditedPost(versions)
+  const { data: reportedCids } = useReportedCids(uri, isEdited)
+  const [selectedCid, setSelectedCid] = useState<string>()
+  const viewingCid =
+    selectedCid ??
+    (isEdited && versions
+      ? getDefaultVersionCid(versions, reportedCids)
+      : undefined)
 
   if (error) {
     // Temp fallback for taken-down posts, re: TODO above

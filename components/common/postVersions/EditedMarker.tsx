@@ -1,12 +1,11 @@
 import { AppBskyFeedDefs } from '@atproto/api'
 import { PencilIcon } from '@heroicons/react/20/solid'
-import { useEditedAt } from '@/lib/postVersions'
 
 /**
  * " · edited" after a post's timestamp, when the author has edited the post.
  */
 export function EditedMarker({ post }: { post: AppBskyFeedDefs.PostView }) {
-  const editedAt = useEditedAt(post)
+  const { editedAt } = post
   if (!editedAt) return null
   return (
     <span
