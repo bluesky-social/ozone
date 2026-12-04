@@ -21,6 +21,7 @@ import {
   FolderPlusIcon,
 } from '@heroicons/react/24/outline'
 import { LoadMore } from '../LoadMore'
+import { EditedMarker } from '../postVersions/EditedMarker'
 import {
   buildBlueSkyAppUrl,
   classNames,
@@ -199,6 +200,7 @@ function PostHeader({
             >
               {new Date(item.post.indexedAt).toLocaleString()}
             </Link>
+            <EditedMarker post={item.post} />
             &nbsp;&middot;&nbsp;
             <a
               href={`${SOCIAL_APP_URL}/profile/${item.post.uri
