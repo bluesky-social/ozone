@@ -206,7 +206,7 @@ export function RecordView({
                   </VersionsUnavailable>
                 </div>
               )}
-              {isEdited && versions && (
+              {currentView === Views.Details && isEdited && versions && (
                 <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
                   <EditedAfterReportNotice
                     className="mt-4"
