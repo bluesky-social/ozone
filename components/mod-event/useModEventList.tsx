@@ -22,7 +22,11 @@ import { useLabelerAgent } from '@/shell/ConfigurationContext'
 import { useWorkspaceAddItemsMutation } from '@/workspace/hooks'
 import { toast } from 'react-toastify'
 import { useModEventContext } from './ModEventContext'
-import { MOD_EVENT_TITLES, MOD_EVENTS } from './constants'
+import {
+  DEFAULT_MOD_EVENT_PAGE_SIZE,
+  MOD_EVENT_TITLES,
+  MOD_EVENTS,
+} from './constants'
 
 export type WorkspaceConfirmationOptions =
   'subjects' | 'creators' | 'subject-authors' | null
@@ -68,7 +72,7 @@ const initialListState = {
   removedTags: '',
   policies: [],
   showContentPreview: false,
-  limit: 25,
+  limit: DEFAULT_MOD_EVENT_PAGE_SIZE,
   subjectType: undefined,
   selectedCollections: [],
   ageAssuranceState: undefined,

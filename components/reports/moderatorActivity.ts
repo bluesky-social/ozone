@@ -218,13 +218,14 @@ export function moderatorSummaryDays({ startDate, endDate }: ModeratorRange) {
 export function activityParams(
   filters: ModeratorFilters,
   range: ModeratorRange,
+  limit: number,
 ): ActivityParams {
   return {
     moderator: filters.moderatorDid,
     createdAfter: range.startDate,
     createdBefore: range.endDate,
     types: filters.types.length ? filters.types : undefined,
-    limit: 50,
+    limit,
   }
 }
 

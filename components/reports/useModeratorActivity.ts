@@ -6,10 +6,10 @@ import {
 } from '@tanstack/react-query'
 import { useEffect, useState, type RefObject } from 'react'
 import {
-  activityParams,
   fetchModeratorStats,
   moderatorStatsParams,
   supportsModeratorLiveRefresh,
+  type ActivityParams,
   type ModeratorFilters,
   type ModeratorRange,
 } from './moderatorActivity'
@@ -26,8 +26,8 @@ function sessionForAgent(agent: object) {
 }
 
 export function useModeratorActivity(
-  filters: ModeratorFilters,
-  range: ModeratorRange,
+  params: ActivityParams,
+  period: ModeratorFilters['period'],
   container: RefObject<HTMLDivElement | null>,
   liveRefresh: boolean,
 ) {
@@ -35,7 +35,6 @@ export function useModeratorActivity(
   const client = useQueryClient()
   // Isolate private history when credentials or the configured server change.
   const session = sessionForAgent(agent)
-  const params = activityParams(filters, range)
   const queryKey = ['moderatorActivity', session, params] as const
   const query = useInfiniteQuery({
     queryKey,
@@ -53,10 +52,9 @@ export function useModeratorActivity(
     refetchOnReconnect: false,
   })
   const [now, setNow] = useState(Date.now)
-  const endTime = Date.parse(range.endDate)
-  const tracksUtcRollover =
-    filters.period !== 'TimeBlock' && filters.period !== 'Custom'
-  const canPoll = liveRefresh && supportsModeratorLiveRefresh(filters.period)
+  const endTime = Date.parse(params.createdBefore)
+  const tracksUtcRollover = period !== 'TimeBlock' && period !== 'Custom'
+  const canPoll = liveRefresh && supportsModeratorLiveRefresh(period)
   const rolledOver = tracksUtcRollover && now >= endTime
   const pageCount = query.data?.pages.length ?? 0
   const { refetch, isFetching, isError } = query
