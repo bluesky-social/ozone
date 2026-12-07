@@ -191,7 +191,7 @@ export const ModEventList = (
 
   const [showFiltersPanel, setShowFiltersPanel] = useState(false)
   const isEntireHistoryView = !props.subject && !props.createdBy
-  const { data: postVersions } = usePostVersions(props.subject)
+  const { data: postVersions } = usePostVersions(subject)
   const editedPostVersions = isEditedPost(postVersions)
     ? postVersions
     : undefined
@@ -430,7 +430,7 @@ export const ModEventList = (
                 return (
                   <PostEditedItem
                     key={`edit-${item.version.cid}`}
-                    uri={props.subject ?? ''}
+                    uri={subject ?? ''}
                     version={item.version}
                     previous={item.previous}
                   />
