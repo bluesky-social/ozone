@@ -25,6 +25,7 @@ import {
   createRef,
   FormEvent,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -32,13 +33,14 @@ import {
 import { toast } from 'react-toastify'
 import { WORKSPACE_FORM_ID } from './constants'
 import {
+  getWorkspaceList,
   useWorkspaceEmptyMutation,
   useWorkspaceImport,
   useWorkspaceList,
   useWorkspaceRemoveItemsMutation,
 } from './hooks'
 import WorkspaceItemCreator from './ItemCreator'
-import WorkspaceList from './List'
+import WorkspaceList, { WorkspaceSubjectOverview } from './List'
 import { WorkspacePanelActionForm } from './PanelActionForm'
 import { WorkspacePanelActions } from './PanelActions'
 import { useWorkspaceListData, WorkspaceListData } from './useWorkspaceListData'
@@ -50,6 +52,12 @@ import { findHighProfileCountInWorkspace } from './utils'
 import { HIGH_PROFILE_FOLLOWER_THRESHOLD } from '@/lib/constants'
 import { numberFormatter } from '@/repositories/HighProfileWarning'
 import { ConfirmationModal } from '@/common/modals/confirmation'
+import { hasNoActionTag } from '@/subject/NoActionWarning'
+import {
+  getNoActionSubjects,
+  noActionWorkspaceMessage,
+  requiresNoActionCheck,
+} from './noAction'
 
 export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
   const { onClose, ...others } = props
@@ -111,6 +119,7 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
     isSubmitting: boolean
     error: string
   }>({ isSubmitting: false, error: '' })
+  const [blockedSubjects, setBlockedSubjects] = useState<string[]>([])
 
   const labelerAgent = useLabelerAgent()
   const { pds, role } = useServerConfig()
@@ -214,6 +223,40 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
       // Make sure we aren't constantly refreshing the data unless the panel is open
       enabled: props.open,
     })
+  useEffect(() => {
+    setBlockedSubjects((previous) => (previous.length ? [] : previous))
+  }, [labelerAgent, props.open, workspaceListStatuses])
+
+  const knownBlockedSubjects = new Set(blockedSubjects)
+  const noActionSubjects = (workspaceList ?? []).filter((subject) => {
+    const { status, repo } = workspaceListStatuses?.[subject] ?? {}
+    return (
+      knownBlockedSubjects.has(subject) ||
+      hasNoActionTag(status) ||
+      hasNoActionTag(repo?.moderation?.subjectStatus)
+    )
+  })
+
+  const validateWorkspaceAction = async (subjects: string[]) => {
+    if (!subjects.length) return
+
+    const workspaceChangedMessage =
+      'Workspace changed during the check. Please re-evaluate the entire batch and try again.'
+    const workspace = getWorkspaceList()
+    const workspaceSubjects = new Set(workspace)
+    if (subjects.some((subject) => !workspaceSubjects.has(subject))) {
+      throw new Error(workspaceChangedMessage)
+    }
+
+    const blocked = await getNoActionSubjects(labelerAgent, workspace)
+    if (getWorkspaceList().join() !== workspace.join()) {
+      throw new Error(workspaceChangedMessage)
+    }
+
+    setBlockedSubjects(blocked)
+    if (blocked.length) throw new Error(noActionWorkspaceMessage)
+  }
+
   const getSelectedWorkspaceItems = useCallback(() => {
     const selectedItems = getSelectedItems()
     return Object.entries(workspaceListStatuses ?? {})
@@ -234,6 +277,7 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
     const count = findHighProfileCountInWorkspace(selectedItems)
     setHighProfileAccountSelectedCount(count)
     if (count > 0) {
+      setSubmission((current) => ({ ...current, error: '' }))
       setShowConfirmationModal(true)
     } else {
       await submit(formData)
@@ -309,9 +353,13 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
             : { executeAt: executionStartTime.toISOString() }
           : undefined
 
+      const subjects = formData.getAll('workspaceItem') as string[]
+      if (requiresNoActionCheck(coreEvent.$type)) {
+        await validateWorkspaceAction(subjects)
+      }
       const results = await actionSubjects(
         { event: coreEvent },
-        Array.from(formData.getAll('workspaceItem') as string[]),
+        subjects,
         workspaceListStatuses || {},
         { externalUrl, scheduling, batchRequests },
       )
@@ -333,13 +381,11 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
   const handleEmailSubmit = async (emailEvent: EmailComposerData) => {
     setSubmission({ isSubmitting: true, error: '' })
     try {
-      setSubmission({ isSubmitting: true, error: '' })
-
-      // No need to break if one of the requests fail, continue on with others
+      const subjects = getSelectedItems().filter(isValidDid)
+      await validateWorkspaceAction(subjects)
       const results = await actionSubjects(
         { event: emailEvent },
-        // Emails can only be sent to DID subjects so filter out anything that's not a did
-        getSelectedItems().filter(isValidDid),
+        subjects,
         workspaceListStatuses || {},
         { externalUrl: '' }, // No external URL for email events
       )
@@ -351,8 +397,42 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
       setSubmission({ error: '', isSubmitting: false })
     } catch (err) {
       setSubmission({ error: (err as Error).message, isSubmitting: false })
+      throw err
     }
   }
+
+  const hasNoActionSubjects = noActionSubjects.length > 0
+  const actionBlocked =
+    hasNoActionSubjects && requiresNoActionCheck(modEventType)
+  const noActionError = hasNoActionSubjects && (
+    <div role="alert" className="my-2">
+      <Alert
+        type="error"
+        title="Restricted Workspace actions blocked"
+        body={
+          <span className="text-red-700">
+            Each subject below has a no-action tag or belongs to an account that
+            does. Some actions are blocked until these subjecst are removed.
+            Double check that you have the correct list.
+          </span>
+        }
+        showIcon
+      >
+        <ul className="mt-2 list-disc break-words pl-5 text-red-700 dark:[&_a]:text-red-900 dark:[&_a:hover]:text-red-950">
+          {noActionSubjects.map((subject) => (
+            <li key={subject} title={subject}>
+              <WorkspaceSubjectOverview
+                subject={subject}
+                subjectRepoHandle={
+                  workspaceListStatuses?.[subject]?.repo?.handle
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      </Alert>
+    </div>
+  )
 
   /** Number of high profile accounts in workspace. */
   const highProfileAccountCount = useMemo(
@@ -375,6 +455,7 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
         </DialogTitle>
       }
       onClose={onClose}
+      scrollContent
       {...others}
     >
       <Dropzone
@@ -421,6 +502,7 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
               </>
             ) : (
               <>
+                {!showActionForm && !showAccountActions && noActionError}
                 {showItemCreator && (
                   <WorkspaceItemCreator
                     size="sm"
@@ -440,16 +522,18 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
                       batchRequests={batchRequests}
                       setBatchRequests={setBatchRequests}
                       isSubmitting={submission.isSubmitting}
+                      submitError={noActionError}
                     />
-                    {submission.error && (
-                      <div className="mb-3">
-                        <Alert
-                          type="error"
-                          body={submission.error}
-                          title="Error submitting bulk action"
-                        />
-                      </div>
-                    )}
+                    {submission.error &&
+                      submission.error !== noActionWorkspaceMessage && (
+                        <div className="mb-3">
+                          <Alert
+                            type="error"
+                            body={submission.error}
+                            title="Error submitting bulk action"
+                          />
+                        </div>
+                      )}
                     {highProfileAccountCount > 0 && (
                       <div className="mb-3">
                         <Alert
@@ -479,6 +563,8 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
                               'Unknown Handle',
                           }))
                       }
+                      validateSubjects={validateWorkspaceAction}
+                      submitError={noActionError}
                       onSuccess={(dids) => {
                         removeItemsMutation.mutate(dids)
                       }}
@@ -492,13 +578,13 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
                   ref={formRef}
                   id={WORKSPACE_FORM_ID}
                   onSubmit={onFormSubmit}
-                  // The overflow here allows dropdowns in the form filter to adjust height of the window accordingly
-                  className="overflow-y-auto"
                 >
                   {!showItemCreator && (
                     <div className="mb-2 flex space-x-2">
                       <WorkspacePanelActions
                         listData={workspaceListStatuses || {}}
+                        submitError={noActionError}
+                        validateWorkspaceAction={validateWorkspaceAction}
                         handleRemoveSelected={handleRemoveSelected}
                         handleEmptyWorkspace={handleEmptyWorkspace}
                         handleFindCorrelation={handleFindCorrelation}
@@ -515,38 +601,18 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
                       />
                     </div>
                   )}
-                  {/* The inline styling is not ideal but there's no easy way to set calc() values in tailwind  */}
-                  {/* We are basically telling the browser to leave 180px at the bottom of the container to make room for navigation arrows and use the remaining vertical space for the main content where scrolling will be allowed if content overflows */}
-                  {/* @ts-ignore */}
-                  <style jsx>{`
-                    .scrollable-container {
-                      height: calc(100vh - 100px);
+                  <WorkspaceList
+                    canExport={
+                      !!role &&
+                      [
+                        ToolsOzoneTeamDefs.ROLEADMIN,
+                        ToolsOzoneTeamDefs.ROLEMODERATOR,
+                      ].includes(role)
                     }
-                    @supports (-webkit-touch-callout: none) {
-                      .scrollable-container {
-                        height: calc(100svh - 100px);
-                      }
-                    }
-                    @media (min-width: 640px) {
-                      .scrollable-container {
-                        height: calc(100vh - 180px);
-                      }
-                    }
-                  `}</style>
-                  <div className="scrollable-container overflow-y-auto">
-                    <WorkspaceList
-                      canExport={
-                        !!role &&
-                        [
-                          ToolsOzoneTeamDefs.ROLEADMIN,
-                          ToolsOzoneTeamDefs.ROLEMODERATOR,
-                        ].includes(role)
-                      }
-                      list={workspaceList}
-                      onRemoveItem={handleRemoveItem}
-                      listData={workspaceListStatuses || {}}
-                    />
-                  </div>
+                    list={workspaceList}
+                    onRemoveItem={handleRemoveItem}
+                    listData={workspaceListStatuses || {}}
+                  />
                 </form>
               </>
             )}
@@ -568,9 +634,9 @@ export function WorkspacePanel(props: PropsOf<typeof ActionPanel>) {
         confirmButtonText={
           submission.isSubmitting ? 'Processing...' : 'Yes, Proceed'
         }
-        confirmButtonDisabled={submission.isSubmitting}
+        confirmButtonDisabled={submission.isSubmitting || actionBlocked}
         onConfirm={onConfirm}
-        error={submission.error}
+        error={actionBlocked ? noActionWorkspaceMessage : submission.error}
       />
     </FullScreenActionPanel>
   )

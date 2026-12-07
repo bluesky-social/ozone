@@ -15,6 +15,7 @@ export const WorkspacePanelActions = ({
   handleEmptyWorkspace,
   handleFindCorrelation,
   onVerification,
+  submitError,
   setShowActionForm,
   setShowItemCreator,
   showActionForm,
@@ -23,11 +24,13 @@ export const WorkspacePanelActions = ({
   workspaceList,
   listData,
   canTakeAccountActions,
+  validateWorkspaceAction,
 }: {
   handleRemoveSelected: () => void
   handleEmptyWorkspace: () => void
   handleFindCorrelation?: () => void
   onVerification?: () => void
+  submitError?: React.ReactNode
   setShowActionForm: React.Dispatch<React.SetStateAction<boolean>>
   setShowItemCreator: React.Dispatch<React.SetStateAction<boolean>>
   showActionForm: boolean
@@ -36,6 +39,7 @@ export const WorkspacePanelActions = ({
   workspaceList: string[]
   listData: WorkspaceListData | undefined
   canTakeAccountActions: boolean
+  validateWorkspaceAction: (subjects: string[]) => Promise<void>
 }) => {
   return (
     <>
@@ -92,6 +96,8 @@ export const WorkspacePanelActions = ({
 
       <BulkVerificationActionButton
         subjects={listData}
+        submitError={submitError}
+        beforeSubmit={() => validateWorkspaceAction(workspaceList)}
         onVerification={onVerification}
       />
 

@@ -46,7 +46,7 @@ export const useWorkspaceList = () => {
     retry: false,
     queryKey: [WORKSPACE_LIST_QUERY_KEY],
     queryFn: async () => {
-      return getList()
+      return getWorkspaceList()
     },
   })
 
@@ -374,14 +374,14 @@ export const useWorkspaceImport = () => {
   return { importFromFiles }
 }
 
-const getList = (): string[] => {
+export const getWorkspaceList = (): string[] => {
   const list = getLocalStorageData<string>(WORKSPACE_LIST_KEY)
   if (!list) return []
   return list.split(WORKSPACE_LIST_DELIMITER)
 }
 
 const addToList = (items: string[]) => {
-  const list = getList()
+  const list = getWorkspaceList()
   const newList = [...new Set([...list, ...items])]
   setLocalStorageData(
     WORKSPACE_LIST_KEY,
@@ -391,7 +391,7 @@ const addToList = (items: string[]) => {
 }
 
 const removeFromList = (items: string[]) => {
-  const list = getList()
+  const list = getWorkspaceList()
   const newList = list.filter((item) => !items.includes(item))
   setLocalStorageData(
     WORKSPACE_LIST_KEY,

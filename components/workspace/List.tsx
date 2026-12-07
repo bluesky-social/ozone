@@ -34,6 +34,23 @@ const GroupTitles = {
   dids: 'Accounts',
 }
 
+export function WorkspaceSubjectOverview({
+  subject,
+  subjectRepoHandle,
+}: {
+  subject: string
+  subjectRepoHandle?: string
+}) {
+  return (
+    <SubjectOverview
+      subject={subject.startsWith('did:') ? { did: subject } : { uri: subject }}
+      // Close Workspace when a subject link opens the Quick Action Panel.
+      omitQueryParamsInLinks={['workspaceOpen']}
+      subjectRepoHandle={subjectRepoHandle}
+    />
+  )
+}
+
 const isString = (value: unknown): value is string => typeof value === 'string'
 const ifStringArray = (value: unknown): undefined | string[] =>
   Array.isArray(value) && value.every(isString) ? value : undefined
@@ -224,19 +241,12 @@ const ListItem = <ItemType extends string>({
             ref={onRef}
             onMouseDown={onChange}
           />
-          {itemData ? (
+          <WorkspaceSubjectOverview
+            subject={item}
+            subjectRepoHandle={itemData?.repo?.handle}
+          />
+          {itemData && (
             <>
-              <SubjectOverview
-                subject={
-                  item.startsWith('did:') ? { did: item } : { uri: item }
-                }
-                // Some links in the subject overview open the subject in quick action panel
-                // however since this element is inside workspace panel, the link will have params
-                // to open both quick action panel and workspace which would cause overlapping issues.
-                // This ensures that we only open the quick action panel when the link is clicked.
-                omitQueryParamsInLinks={['workspaceOpen']}
-                subjectRepoHandle={itemData.repo?.handle}
-              />
               {profileDetails && (
                 <>
                   <HighProfileStatusBadge profile={profileDetails} />
@@ -307,11 +317,6 @@ const ListItem = <ItemType extends string>({
                 </div>
               )}
             </>
-          ) : (
-            <SubjectOverview
-              subject={item.startsWith('did:') ? { did: item } : { uri: item }}
-              omitQueryParamsInLinks={['workspaceOpen']}
-            />
           )}
         </div>
         <div className="flex gap-2 flex-shrink-0">

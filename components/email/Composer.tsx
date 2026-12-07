@@ -1,6 +1,6 @@
 import { PaperAirplaneIcon } from '@heroicons/react/24/outline'
 import { commands } from '@uiw/react-md-editor'
-import { RefObject, useRef } from 'react'
+import { type ReactNode, RefObject, useRef } from 'react'
 import { toast } from 'react-toastify'
 import dynamic from 'next/dynamic'
 
@@ -91,10 +91,12 @@ export const EmailComposer = ({
   did,
   replacePlaceholders = true,
   handleSubmit,
+  submitError,
 }: {
   did?: string
   replacePlaceholders?: boolean
   handleSubmit?: (emailData: EmailComposerData) => Promise<void>
+  submitError?: ReactNode
 }) => {
   const labelerAgent = useLabelerAgent()
   const {
@@ -219,11 +221,14 @@ export const EmailComposer = ({
       <ActionButton
         appearance="primary"
         type="submit"
-        disabled={isSending || (requiresConfirmation && !isConfirmed)}
+        disabled={
+          !!submitError || isSending || (requiresConfirmation && !isConfirmed)
+        }
       >
         <PaperAirplaneIcon className="h-4 w-4 mr-2" />
         Send
       </ActionButton>
+      {submitError}
     </form>
   )
 }

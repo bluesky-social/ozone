@@ -19,9 +19,13 @@ import { classNames } from '@/lib/util'
 
 export const BulkVerificationActionButton = ({
   subjects,
+  submitError,
+  beforeSubmit,
   onVerification,
 }: {
   subjects?: WorkspaceListData
+  submitError?: React.ReactNode
+  beforeSubmit: () => Promise<void>
   onVerification?: () => void
 }) => {
   const { verifierDid } = useServerConfig()
@@ -56,7 +60,9 @@ export const BulkVerificationActionButton = ({
       title="Verify Users/Revoke Verifications"
       revokeUris={revokeUris}
       grantVerifications={grantVerifications}
+      submitError={submitError}
       size="xs"
+      beforeSubmit={beforeSubmit}
       onVerification={onVerification}
     >
       Granting verification will issue a verification record for all users in
@@ -137,6 +143,8 @@ const VerificationActionPopup = ({
   children,
   revokeUris,
   onVerification,
+  submitError,
+  beforeSubmit,
   grantVerifications,
 }: {
   size?: 'xs' | 'sm'
@@ -145,10 +153,12 @@ const VerificationActionPopup = ({
   children?: React.ReactNode
   revokeUris?: string[]
   onVerification?: () => void
+  submitError?: React.ReactNode
+  beforeSubmit?: () => Promise<void>
   grantVerifications: ToolsOzoneVerificationGrantVerifications.VerificationInput[]
 }) => {
   const canVerify = usePermission('canVerify')
-  const { revoke, grant } = useVerifier()
+  const { revoke, grant } = useVerifier(beforeSubmit)
 
   if (!canVerify) {
     return null
@@ -197,15 +207,15 @@ const VerificationActionPopup = ({
                     <div>
                       {!!revokeUris?.length && (
                         <ActionButton
-                          disabled={revoke.isLoading}
+                          disabled={!!submitError || revoke.isLoading}
                           appearance="negative"
                           className="m-2"
                           type="button"
                           size="xs"
                           onClick={() =>
-                            revoke
-                              .mutateAsync(revokeUris)
-                              .then(() => onVerification?.())
+                            revoke.mutate(revokeUris, {
+                              onSuccess: () => onVerification?.(),
+                            })
                           }
                         >
                           {revoke.isLoading ? 'Revoking...' : 'Revoke'}
@@ -213,15 +223,15 @@ const VerificationActionPopup = ({
                       )}
                       {!!grantVerifications.length && (
                         <ActionButton
-                          disabled={grant.isLoading}
+                          disabled={!!submitError || grant.isLoading}
                           appearance="primary"
                           className="m-2"
                           type="button"
                           size="xs"
                           onClick={() =>
-                            grant
-                              .mutateAsync(grantVerifications)
-                              .then(() => onVerification?.())
+                            grant.mutate(grantVerifications, {
+                              onSuccess: () => onVerification?.(),
+                            })
                           }
                         >
                           {grant.isLoading ? 'Verifying user...' : 'Verify'}
@@ -229,6 +239,9 @@ const VerificationActionPopup = ({
                       )}
                     </div>
                   </div>
+                  {submitError && (
+                    <div className="px-3 pb-2">{submitError}</div>
+                  )}
                 </div>
               </div>
             </PopoverPanel>
