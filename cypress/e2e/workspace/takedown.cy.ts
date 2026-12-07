@@ -26,7 +26,22 @@ describe('Workspace -> Takedown', () => {
     })
     cy.fixture('seed.json').then((data) => {
       seedFixture = data
-      mockRepoResponse({ statusCode: 200, body: seedFixture.carla.repo })
+      const repo = seedFixture.carla.repo
+      mockRepoResponse({ statusCode: 200, body: repo })
+      cy.intercept(
+        'GET',
+        `${SERVER_URL}/tools.ozone.moderation.getSubjects?subjects=${encodeURIComponent(repo.did)}`,
+        {
+          subjects: [
+            {
+              subject: repo.did,
+              type: 'account',
+              repo,
+              status: repo.moderation.subjectStatus,
+            },
+          ],
+        },
+      )
     })
 
     mockEmitEventResponse({
