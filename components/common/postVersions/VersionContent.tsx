@@ -16,9 +16,7 @@ export function VersionContent({
   const altTexts = getAltTexts(version)
   const previousAltTexts = previous ? getAltTexts(previous) : []
   const langs = getLangs(version)
-  const previousLangs = previous ? getLangs(previous) : langs
   const selfLabels = getSelfLabels(version)
-  const previousSelfLabels = previous ? getSelfLabels(previous) : selfLabels
 
   return (
     <>
@@ -54,32 +52,43 @@ export function VersionContent({
         </div>
       )}
 
-      <ListChange label="Languages" before={previousLangs} after={langs} />
-      <ListChange
+      <ListField
+        label="Languages"
+        value={langs}
+        previous={previous && getLangs(previous)}
+      />
+      <ListField
         label="Self-labels"
-        before={previousSelfLabels}
-        after={selfLabels}
+        value={selfLabels}
+        previous={previous && getSelfLabels(previous)}
       />
     </>
   )
 }
 
-function ListChange({
+/**
+ * Without `previous`, lists the values. With it, shows only a change.
+ */
+function ListField({
   label,
-  before,
-  after,
+  value,
+  previous,
 }: {
   label: string
-  before: string[]
-  after: string[]
+  value: string[]
+  previous: string[] | undefined
 }) {
-  if (before.join() === after.join()) return null
+  if (previous ? previous.join() === value.join() : !value.length) return null
   return (
     <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">
       <span className="font-medium">{label}: </span>
-      <span className="line-through">{before.join(', ') || 'none'}</span>
-      {' → '}
-      {after.join(', ') || 'none'}
+      {previous && (
+        <>
+          <span className="line-through">{previous.join(', ') || 'none'}</span>
+          {' → '}
+        </>
+      )}
+      {value.join(', ') || 'none'}
     </p>
   )
 }
