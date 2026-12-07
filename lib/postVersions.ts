@@ -21,6 +21,14 @@ export type PostVersion = AppBskyFeedDefs.PostView
  * Ozone proxies `getPostVersions` to the AppView with its own credentials, so
  * taken-down posts still resolve.
  */
+const NO_VERSIONS_ERRORS = new Set([
+  // Missing, deleted and blocked posts
+  'NotFound',
+  // Ozone backends older than 0.16.11 don't proxy getPostVersions
+  'MethodNotImplemented',
+  'XRPCNotSupported',
+])
+
 export function usePostVersions(uri: string | undefined, enabled = true) {
   const labelerAgent = useLabelerAgent()
   const isPost = !!uri && parseAtUri(uri)?.collection === CollectionId.Post
@@ -37,11 +45,9 @@ export function usePostVersions(uri: string | undefined, enabled = true) {
         // The AppView returns versions newest first.
         return [...data.versions].reverse()
       } catch (e) {
-        // Missing, deleted and blocked posts have no versions to show. Any
-        // other failure must surface, or an edited post looks unedited.
-        if ((e as { error?: string } | undefined)?.error === 'NotFound') {
-          return []
-        }
+        // Any other failure must surface, or an edited post looks unedited.
+        const error = (e as { error?: string } | undefined)?.error
+        if (error && NO_VERSIONS_ERRORS.has(error)) return []
         throw e
       }
     },

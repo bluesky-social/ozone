@@ -280,7 +280,18 @@ function PostCard({
   if (error) {
     // Temp fallback for taken-down posts, re: TODO above
     return (
-      <RecordWithSnapshots uri={uri} extraControls={versionsIndicator}>
+      <RecordWithSnapshots
+        uri={uri}
+        extraControls={
+          versionsFailed ? (
+            <VersionsUnavailable>
+              Couldn&apos;t load post versions
+            </VersionsUnavailable>
+          ) : (
+            versionsIndicator
+          )
+        }
+      >
         {(selectedSnapshot) => {
           if (selectedSnapshot?.ozoneValue?.thread?.post) {
             return (
