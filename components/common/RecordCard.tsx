@@ -40,7 +40,6 @@ import { useState, type JSX } from 'react'
 import { VerificationBadge } from 'components/verification/Badge'
 import { RecordWithSnapshots } from './snapshots/RecordWithSnapshots'
 import {
-  getDefaultVersionCid,
   isEditedPost,
   usePostVersions,
   useReportedCids,
@@ -251,16 +250,33 @@ function PostCard({
   const isEdited = isEditedPost(versions)
   const { data: reportedCids } = useReportedCids(uri, isEdited)
   const [selectedCid, setSelectedCid] = useState<string>()
-  const viewingCid =
-    selectedCid ??
-    (isEdited && versions
-      ? getDefaultVersionCid(versions, reportedCids)
-      : undefined)
+  const viewingVersion = isEdited
+    ? (versions?.find((v) => v.cid === selectedCid) ?? versions?.at(-1))
+    : undefined
+  const versionsIndicator =
+    isEdited && versions ? (
+      <PostVersionsIndicator
+        versions={versions}
+        viewingCid={viewingVersion?.cid}
+        reportedCids={reportedCids}
+        onSelectVersion={setSelectedCid}
+      />
+    ) : undefined
+  const editedNotice =
+    isEdited && versions ? (
+      <EditedAfterReportNotice
+        className="mb-2"
+        versions={versions}
+        viewingCid={viewingVersion?.cid}
+        reportedCids={reportedCids}
+        onSelectVersion={setSelectedCid}
+      />
+    ) : null
 
   if (error) {
     // Temp fallback for taken-down posts, re: TODO above
     return (
-      <RecordWithSnapshots uri={uri}>
+      <RecordWithSnapshots uri={uri} extraControls={versionsIndicator}>
         {(selectedSnapshot) => {
           if (selectedSnapshot?.ozoneValue?.thread?.post) {
             return (
@@ -282,6 +298,21 @@ function PostCard({
                   selectedSnapshot.value as unknown as ToolsOzoneModerationDefs.RecordViewDetail
                 }
               />
+            )
+          }
+          if (viewingVersion) {
+            return (
+              <>
+                {editedNotice}
+                <PostAsCard
+                  dense
+                  showLabels={showLabels}
+                  item={{ post: viewingVersion }}
+                  isAuthorTakendown={isAuthorTakendown}
+                  isAuthorDeactivated={isAuthorDeactivated}
+                  controls={['like', 'repost', 'workspace']}
+                />
+              </>
             )
           }
           return (
@@ -346,24 +377,9 @@ function PostCard({
   }
 
   const thread = data.thread
-  const viewingVersion = isEdited
-    ? (versions?.find((v) => v.cid === viewingCid) ?? versions?.at(-1))
-    : undefined
 
   return (
-    <RecordWithSnapshots
-      uri={uri}
-      extraControls={
-        isEdited && versions ? (
-          <PostVersionsIndicator
-            versions={versions}
-            viewingCid={viewingVersion?.cid}
-            reportedCids={reportedCids}
-            onSelectVersion={setSelectedCid}
-          />
-        ) : undefined
-      }
-    >
+    <RecordWithSnapshots uri={uri} extraControls={versionsIndicator}>
       {(selectedSnapshot) => {
         // If a snapshot is selected, modify the post data to show the snapshot
         const postItem = selectedSnapshot
@@ -378,15 +394,7 @@ function PostCard({
 
         return (
           <>
-            {isEdited && versions && !selectedSnapshot && (
-              <EditedAfterReportNotice
-                className="mb-2"
-                versions={versions}
-                viewingCid={viewingVersion?.cid}
-                reportedCids={reportedCids}
-                onSelectVersion={setSelectedCid}
-              />
-            )}
+            {!selectedSnapshot && editedNotice}
             <PostAsCard
               dense
               showLabels={showLabels}

@@ -1,6 +1,6 @@
 import { ExclamationTriangleIcon } from '@heroicons/react/20/solid'
 import {
-  getDefaultVersionCid,
+  getReportedEarlierVersionCid,
   getVersionLabel,
   PostVersion,
 } from '@/lib/postVersions'
@@ -25,8 +25,8 @@ export function EditedAfterReportNotice({
   className?: string
 }) {
   const current = versions.at(-1)
-  const reportedOlderCid = getDefaultVersionCid(versions, reportedCids)
-  if (!current || !reportedOlderCid || reportedOlderCid === current.cid) {
+  const reportedOlderCid = getReportedEarlierVersionCid(versions, reportedCids)
+  if (!current || !reportedOlderCid) {
     return null
   }
   const isViewingCurrent = !viewingCid || viewingCid === current.cid
@@ -68,7 +68,7 @@ export function EditedAfterReportNotice({
           ? reportsOnCurrent > 0
             ? 'You are viewing the current version.'
             : 'You are viewing the current version, not the one that was reported.'
-          : 'You are viewing the version that was reported before the edit.'}
+          : 'You are viewing an earlier version.'}
       </p>
       <button
         type="button"

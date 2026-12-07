@@ -56,16 +56,23 @@ export function useReportedCids(uri: string | undefined, enabled = true) {
     queryFn: async () => {
       const counts = new Map<string, number>()
       if (!uri) return counts
-      const { data } = await labelerAgent.tools.ozone.moderation.queryEvents({
-        subject: uri,
-        types: ['tools.ozone.moderation.defs#modEventReport'],
-        limit: 100,
-      })
-      for (const event of data.events) {
-        if (!ComAtprotoRepoStrongRef.isMain(event.subject)) continue
-        const cid = event.subject.cid
-        counts.set(cid, (counts.get(cid) ?? 0) + 1)
-      }
+      // Edits only happen shortly after posting, so reports on earlier
+      // versions are the oldest and land on the last pages.
+      let cursor: string | undefined
+      do {
+        const { data } = await labelerAgent.tools.ozone.moderation.queryEvents({
+          subject: uri,
+          types: ['tools.ozone.moderation.defs#modEventReport'],
+          limit: 100,
+          cursor,
+        })
+        for (const event of data.events) {
+          if (!ComAtprotoRepoStrongRef.isMain(event.subject)) continue
+          const cid = event.subject.cid
+          counts.set(cid, (counts.get(cid) ?? 0) + 1)
+        }
+        cursor = data.cursor
+      } while (cursor)
       return counts
     },
   })
@@ -84,22 +91,13 @@ export function getVersionLabel(versions: PostVersion[], index: number) {
 }
 
 /**
- * The version a moderator should see first: the most reported version that is
- * no longer current, or the current version if no older version was reported.
+ * The most recent earlier version that was reported, if any.
  */
-export function getDefaultVersionCid(
+export function getReportedEarlierVersionCid(
   versions: PostVersion[],
   reportedCids: Map<string, number> | undefined,
 ) {
-  const current = versions.at(-1)
-  let best: PostVersion | undefined
-  let bestCount = 0
-  for (const version of versions) {
-    const count = reportedCids?.get(version.cid) ?? 0
-    if (version.cid !== current?.cid && count > bestCount) {
-      best = version
-      bestCount = count
-    }
-  }
-  return (best ?? current)?.cid
+  return versions
+    .slice(0, -1)
+    .findLast((version) => (reportedCids?.get(version.cid) ?? 0) > 0)?.cid
 }
