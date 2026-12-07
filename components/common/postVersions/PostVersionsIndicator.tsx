@@ -1,6 +1,12 @@
 import { Popover, PopoverButton, PopoverPanel } from '@headlessui/react'
 import { CheckIcon, PencilIcon } from '@heroicons/react/20/solid'
-import { getVersionLabel, PostVersion } from '@/lib/postVersions'
+import {
+  formatReportCount,
+  getReportCount,
+  getVersionLabel,
+  PostVersion,
+  VersionReports,
+} from '@/lib/postVersions'
 import { CurrentBadge, ReportedBadge } from './VersionBadges'
 import { formatEditDelay, formatVersionTime } from './util'
 
@@ -11,12 +17,12 @@ import { formatEditDelay, formatVersionTime } from './util'
 export function PostVersionsIndicator({
   versions,
   viewingCid,
-  reportedCids,
+  reports,
   onSelectVersion,
 }: {
   versions: PostVersion[]
   viewingCid: string | undefined
-  reportedCids: Map<string, number> | undefined
+  reports: VersionReports | undefined
   onSelectVersion: (cid: string) => void
 }) {
   const current = versions.at(-1)
@@ -35,7 +41,7 @@ export function PostVersionsIndicator({
             </div>
             <ul className="max-h-72 overflow-y-auto">
               {versions.map((version, index) => {
-                const reports = reportedCids?.get(version.cid) ?? 0
+                const reportCount = getReportCount(reports, version.cid)
                 const isViewing = (viewingCid ?? current?.cid) === version.cid
                 const delay = formatEditDelay(version)
                 return (
@@ -59,7 +65,15 @@ export function PostVersionsIndicator({
                             {getVersionLabel(versions, index)}
                           </span>
                           {version.cid === current?.cid && <CurrentBadge />}
-                          {reports > 0 && <ReportedBadge count={reports} />}
+                          {reportCount > 0 && (
+                            <ReportedBadge
+                              label={formatReportCount(
+                                reports,
+                                versions,
+                                version.cid,
+                              )}
+                            />
+                          )}
                         </span>
                         <span className="block text-xs text-gray-500 dark:text-gray-400">
                           {formatVersionTime(version)}

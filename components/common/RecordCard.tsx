@@ -42,7 +42,7 @@ import { RecordWithSnapshots } from './snapshots/RecordWithSnapshots'
 import {
   isEditedPost,
   usePostVersions,
-  useReportedCids,
+  useVersionReports,
 } from '@/lib/postVersions'
 import { PostVersionsIndicator } from './postVersions/PostVersionsIndicator'
 import { EditedAfterReportNotice } from './postVersions/EditedAfterReportNotice'
@@ -248,7 +248,7 @@ function PostCard({
       !!data.thread.post.editedAt)
   const { data: versions } = usePostVersions(uri, mayBeEdited)
   const isEdited = isEditedPost(versions)
-  const { data: reportedCids } = useReportedCids(uri, isEdited)
+  const { data: reports } = useVersionReports(uri, isEdited)
   const [selectedCid, setSelectedCid] = useState<string>()
   const viewingVersion = isEdited
     ? (versions?.find((v) => v.cid === selectedCid) ?? versions?.at(-1))
@@ -258,7 +258,7 @@ function PostCard({
       <PostVersionsIndicator
         versions={versions}
         viewingCid={viewingVersion?.cid}
-        reportedCids={reportedCids}
+        reports={reports}
         onSelectVersion={setSelectedCid}
       />
     ) : undefined
@@ -268,7 +268,7 @@ function PostCard({
         className="mb-2"
         versions={versions}
         viewingCid={viewingVersion?.cid}
-        reportedCids={reportedCids}
+        reports={reports}
         onSelectVersion={setSelectedCid}
       />
     ) : null
@@ -390,7 +390,14 @@ function PostCard({
                 record: selectedSnapshot.value,
               },
             }
-          : { post: viewingVersion ?? thread.post }
+          : {
+              // A version's counts cover only its own CID, so the current
+              // version comes from the thread for the post's full counts.
+              post:
+                viewingVersion && viewingVersion.cid !== thread.post.cid
+                  ? viewingVersion
+                  : thread.post,
+            }
 
         return (
           <>

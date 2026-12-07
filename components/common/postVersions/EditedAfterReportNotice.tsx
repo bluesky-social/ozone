@@ -1,10 +1,13 @@
 import { ExclamationTriangleIcon } from '@heroicons/react/20/solid'
 import {
+  formatReportCount,
+  getReportCount,
   getReportedEarlierVersionCid,
   getVersionLabel,
   PostVersion,
+  VersionReports,
 } from '@/lib/postVersions'
-import { classNames, pluralize } from '@/lib/util'
+import { classNames } from '@/lib/util'
 
 /**
  * Shown when a post was edited after someone reported an earlier version, so
@@ -14,34 +17,33 @@ import { classNames, pluralize } from '@/lib/util'
 export function EditedAfterReportNotice({
   versions,
   viewingCid,
-  reportedCids,
+  reports,
   onSelectVersion,
   className,
 }: {
   versions: PostVersion[]
   viewingCid: string | undefined
-  reportedCids: Map<string, number> | undefined
+  reports: VersionReports | undefined
   onSelectVersion: (cid: string) => void
   className?: string
 }) {
   const current = versions.at(-1)
-  const reportedOlderCid = getReportedEarlierVersionCid(versions, reportedCids)
+  const reportedOlderCid = getReportedEarlierVersionCid(versions, reports)
   if (!current || !reportedOlderCid) {
     return null
   }
   const isViewingCurrent = !viewingCid || viewingCid === current.cid
-  const reportsOnCurrent = reportedCids?.get(current.cid) ?? 0
+  const reportsOnCurrent = getReportCount(reports, current.cid)
 
   // e.g. "2 reports on the original, 1 report on the current version"
   const breakdown = versions
     .map((version, index) => {
-      const count = reportedCids?.get(version.cid) ?? 0
-      if (!count) return undefined
+      if (!getReportCount(reports, version.cid)) return undefined
       const name =
         version.cid === current.cid
           ? 'the current version'
           : `the ${getVersionLabel(versions, index).toLowerCase()}`
-      return `${pluralize(count, 'report')} on ${name}`
+      return `${formatReportCount(reports, versions, version.cid)} on ${name}`
     })
     .filter(Boolean)
     .join(', ')

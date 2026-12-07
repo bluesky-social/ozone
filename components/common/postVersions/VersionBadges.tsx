@@ -1,5 +1,3 @@
-import { pluralize } from '@/lib/util'
-
 export function CurrentBadge() {
   return (
     <span className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700 dark:bg-slate-700 dark:text-gray-200">
@@ -8,10 +6,10 @@ export function CurrentBadge() {
   )
 }
 
-export function ReportedBadge({ count }: { count: number }) {
+export function ReportedBadge({ label }: { label: string }) {
   return (
     <span className="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900 dark:text-red-200">
-      {pluralize(count, 'report')}
+      {label}
     </span>
   )
 }

@@ -1,6 +1,12 @@
 import { useState } from 'react'
 import { CopyButton } from '@/common/CopyButton'
-import { getVersionLabel, PostVersion } from '@/lib/postVersions'
+import {
+  formatReportCount,
+  getReportCount,
+  getVersionLabel,
+  PostVersion,
+  VersionReports,
+} from '@/lib/postVersions'
 import { classNames, pluralize } from '@/lib/util'
 import { CurrentBadge, ReportedBadge } from './VersionBadges'
 import { VersionContent } from './VersionContent'
@@ -12,10 +18,10 @@ import { formatEditDelay, formatVersionTime } from './util'
  */
 export function PostVersionsList({
   versions,
-  reportedCids,
+  reports,
 }: {
   versions: PostVersion[]
-  reportedCids: Map<string, number> | undefined
+  reports: VersionReports | undefined
 }) {
   const [showChanges, setShowChanges] = useState(true)
   const current = versions.at(-1)
@@ -40,13 +46,15 @@ export function PostVersionsList({
       <ol className="relative border-l border-gray-200 dark:border-slate-700">
         {versions.map((version, index) => {
           const previous = index > 0 ? versions[index - 1] : undefined
-          const reports = reportedCids?.get(version.cid) ?? 0
+          const reportCount = getReportCount(reports, version.cid)
           return (
             <li key={version.cid} className="mb-8 ml-6">
               <span
                 className={classNames(
                   'absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border border-white dark:border-slate-900',
-                  reports > 0 ? 'bg-red-500' : 'bg-gray-300 dark:bg-slate-500',
+                  reportCount > 0
+                    ? 'bg-red-500'
+                    : 'bg-gray-300 dark:bg-slate-500',
                 )}
                 aria-hidden="true"
               />
@@ -55,7 +63,8 @@ export function PostVersionsList({
                 version={version}
                 previous={showChanges ? previous : undefined}
                 isCurrent={version.cid === current?.cid}
-                reports={reports}
+                reportCount={reportCount}
+                reportLabel={formatReportCount(reports, versions, version.cid)}
               />
             </li>
           )
@@ -70,13 +79,15 @@ function VersionCard({
   version,
   previous,
   isCurrent,
-  reports,
+  reportCount,
+  reportLabel,
 }: {
   label: string
   version: PostVersion
   previous: PostVersion | undefined
   isCurrent: boolean
-  reports: number
+  reportCount: number
+  reportLabel: string
 }) {
   const delay = formatEditDelay(version)
 
@@ -84,7 +95,7 @@ function VersionCard({
     <div
       className={classNames(
         'rounded-md border p-4 bg-white dark:bg-slate-800',
-        reports > 0
+        reportCount > 0
           ? 'border-red-200 dark:border-red-900'
           : 'border-gray-200 dark:border-slate-700',
       )}
@@ -94,7 +105,7 @@ function VersionCard({
           {label}
         </h3>
         {isCurrent && <CurrentBadge />}
-        {reports > 0 && <ReportedBadge count={reports} />}
+        {reportCount > 0 && <ReportedBadge label={reportLabel} />}
         <span className="ml-auto text-xs text-gray-500 dark:text-gray-400">
           {formatVersionTime(version)}
           {delay ? ` (${delay})` : ''}

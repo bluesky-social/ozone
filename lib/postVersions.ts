@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AppBskyFeedDefs, ComAtprotoRepoStrongRef } from '@atproto/api'
 import { useLabelerAgent } from '@/shell/ConfigurationContext'
 import { CollectionId } from '@/reports/helpers/subject'
-import { parseAtUri } from './util'
+import { parseAtUri, pluralize } from './util'
 
 /**
  * One version of a post, as returned by `app.bsky.feed.getPostVersions`.
@@ -44,25 +44,34 @@ export function usePostVersions(uri: string | undefined, enabled = true) {
   })
 }
 
+export type VersionReports = {
+  counts: Map<string, number>
+  isPartial: boolean
+}
+
+const MAX_REPORT_PAGES = 5
+
 /**
- * Number of reports per version CID, from the subject's report events.
+ * Reports per version CID, read oldest first. Edits only happen shortly after
+ * posting, so reports on earlier versions come in the first pages. Past
+ * MAX_REPORT_PAGES we stop and mark the counts as partial: what's missing is
+ * almost all on the current version.
  */
-export function useReportedCids(uri: string | undefined, enabled = true) {
+export function useVersionReports(uri: string | undefined, enabled = true) {
   const labelerAgent = useLabelerAgent()
   return useQuery({
     retry: false,
     enabled: !!uri && enabled,
     queryKey: ['postVersionReports', { uri }],
-    queryFn: async () => {
+    queryFn: async (): Promise<VersionReports> => {
       const counts = new Map<string, number>()
-      if (!uri) return counts
-      // Edits only happen shortly after posting, so reports on earlier
-      // versions are the oldest and land on the last pages.
+      if (!uri) return { counts, isPartial: false }
       let cursor: string | undefined
-      do {
+      for (let page = 0; page < MAX_REPORT_PAGES; page++) {
         const { data } = await labelerAgent.tools.ozone.moderation.queryEvents({
           subject: uri,
           types: ['tools.ozone.moderation.defs#modEventReport'],
+          sortDirection: 'asc',
           limit: 100,
           cursor,
         })
@@ -72,8 +81,9 @@ export function useReportedCids(uri: string | undefined, enabled = true) {
           counts.set(cid, (counts.get(cid) ?? 0) + 1)
         }
         cursor = data.cursor
-      } while (cursor)
-      return counts
+        if (!cursor) break
+      }
+      return { counts, isPartial: !!cursor }
     },
   })
 }
@@ -95,9 +105,32 @@ export function getVersionLabel(versions: PostVersion[], index: number) {
  */
 export function getReportedEarlierVersionCid(
   versions: PostVersion[],
-  reportedCids: Map<string, number> | undefined,
+  reports: VersionReports | undefined,
 ) {
   return versions
     .slice(0, -1)
-    .findLast((version) => (reportedCids?.get(version.cid) ?? 0) > 0)?.cid
+    .findLast((version) => getReportCount(reports, version.cid) > 0)?.cid
+}
+
+export function getReportCount(
+  reports: VersionReports | undefined,
+  cid: string,
+) {
+  return reports?.counts.get(cid) ?? 0
+}
+
+/**
+ * e.g. "3 reports", or "500+ reports" on the current version when not every
+ * report was read.
+ */
+export function formatReportCount(
+  reports: VersionReports | undefined,
+  versions: PostVersion[],
+  cid: string,
+) {
+  const count = getReportCount(reports, cid)
+  if (reports?.isPartial && cid === versions.at(-1)?.cid) {
+    return `${count}+ reports`
+  }
+  return pluralize(count, 'report')
 }

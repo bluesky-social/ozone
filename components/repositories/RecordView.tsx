@@ -37,7 +37,7 @@ import {
   isEditedPost,
   PostVersion,
   usePostVersions,
-  useReportedCids,
+  useVersionReports,
 } from '@/lib/postVersions'
 import { PostVersionsList } from '@/common/postVersions/PostVersionsList'
 import { EditedBadge } from '@/common/postVersions/VersionBadges'
@@ -104,7 +104,7 @@ export function RecordView({
   const isListRecord = atUri?.collection === CollectionId.List
   const { data: versions } = usePostVersions(uri)
   const isEdited = isEditedPost(versions)
-  const { data: reportedCids } = useReportedCids(uri, isEdited)
+  const { data: reports } = useVersionReports(uri, isEdited)
 
   const currentView =
     TabKeys[searchParams.get('tab') || 'details'] || TabKeys.details
@@ -203,7 +203,7 @@ export function RecordView({
                     className="mt-4"
                     versions={versions}
                     viewingCid={record?.cid}
-                    reportedCids={reportedCids}
+                    reports={reports}
                     onSelectVersion={() => setCurrentView(Views.Versions)}
                   />
                 </div>
@@ -218,10 +218,7 @@ export function RecordView({
                 <Details record={record} fallback={fallback} />
               )}
               {currentView === Views.Versions && isEdited && versions && (
-                <PostVersionsList
-                  versions={versions}
-                  reportedCids={reportedCids}
-                />
+                <PostVersionsList versions={versions} reports={reports} />
               )}
               {currentView === Views.Profiles && uri && (
                 <ListAccounts uri={uri} />
