@@ -2,8 +2,8 @@ import { PostVersion } from '@/lib/postVersions'
 import { diffWords, DiffPart } from '@/lib/wordDiff'
 
 /**
- * The editable parts of a post version: text, alt text and languages. When
- * `previous` is set, shows what changed since that version.
+ * The editable parts of a post version: text, alt text, languages and
+ * self-labels. When `previous` is set, shows what changed since that version.
  */
 export function VersionContent({
   version,
@@ -17,6 +17,8 @@ export function VersionContent({
   const previousAltTexts = previous ? getAltTexts(previous) : []
   const langs = getLangs(version)
   const previousLangs = previous ? getLangs(previous) : langs
+  const selfLabels = getSelfLabels(version)
+  const previousSelfLabels = previous ? getSelfLabels(previous) : selfLabels
 
   return (
     <>
@@ -52,17 +54,33 @@ export function VersionContent({
         </div>
       )}
 
-      {langs.join() !== previousLangs.join() && (
-        <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">
-          <span className="font-medium">Languages: </span>
-          <span className="line-through">
-            {previousLangs.join(', ') || 'none'}
-          </span>
-          {' → '}
-          {langs.join(', ') || 'none'}
-        </p>
-      )}
+      <ListChange label="Languages" before={previousLangs} after={langs} />
+      <ListChange
+        label="Self-labels"
+        before={previousSelfLabels}
+        after={selfLabels}
+      />
     </>
+  )
+}
+
+function ListChange({
+  label,
+  before,
+  after,
+}: {
+  label: string
+  before: string[]
+  after: string[]
+}) {
+  if (before.join() === after.join()) return null
+  return (
+    <p className="mt-2 text-xs text-gray-600 dark:text-gray-300">
+      <span className="font-medium">{label}: </span>
+      <span className="line-through">{before.join(', ') || 'none'}</span>
+      {' → '}
+      {after.join(', ') || 'none'}
+    </p>
   )
 }
 
@@ -77,6 +95,9 @@ export function getChangedFields(version: PostVersion, previous: PostVersion) {
   }
   if (getLangs(version).join() !== getLangs(previous).join()) {
     changed.push('languages')
+  }
+  if (getSelfLabels(version).join() !== getSelfLabels(previous).join()) {
+    changed.push('self-labels')
   }
   return changed
 }
@@ -114,6 +135,7 @@ function DiffText({ parts }: { parts: DiffPart[] }) {
 type PostRecordish = {
   text?: unknown
   langs?: unknown
+  labels?: { values?: { val?: unknown }[] }
   embed?: {
     $type?: string
     alt?: string
@@ -130,6 +152,14 @@ function getText(version: PostVersion) {
 function getLangs(version: PostVersion) {
   const record = version.record as PostRecordish
   return Array.isArray(record.langs) ? (record.langs as string[]) : []
+}
+
+function getSelfLabels(version: PostVersion) {
+  const values = (version.record as PostRecordish).labels?.values
+  if (!Array.isArray(values)) return []
+  return values.flatMap((label) =>
+    typeof label?.val === 'string' ? [label.val] : [],
+  )
 }
 
 /**

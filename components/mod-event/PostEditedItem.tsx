@@ -14,6 +14,7 @@ const dateFormatter = new Intl.DateTimeFormat('en-US', {
   dateStyle: 'medium',
   timeStyle: 'short',
 })
+const listFormatter = new Intl.ListFormat('en-US')
 
 /**
  * A "Post edited" entry in a post's moderation history. It is not a
@@ -50,7 +51,8 @@ export function PostEditedItem({
       </div>
       <Card>
         <p className="mb-2 text-xs text-gray-500 dark:text-gray-300">
-          Changed {changed.length ? changed.join(' and ') : 'nothing visible'}
+          Changed{' '}
+          {changed.length ? listFormatter.format(changed) : 'nothing visible'}
           {delay ? `, ${delay}` : ''}.
         </p>
         <VersionContent version={version} previous={previous} />
