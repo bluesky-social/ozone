@@ -9,10 +9,12 @@ export const Alert = ({
   title = '',
   body = '',
   showIcon,
+  children,
 }: {
   showIcon?: boolean
   title?: string
   body?: React.ReactNode
+  children?: React.ReactNode
   type?: 'error' | 'warning' | 'info'
 }) => {
   const classNames = {
@@ -53,6 +55,7 @@ export const Alert = ({
       <div>
         {title && <h4 className={`${classNames[type].title}`}>{title}</h4>}
         {body && <p>{body}</p>}
+        {children}
       </div>
     </div>
   )

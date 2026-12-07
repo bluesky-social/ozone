@@ -18,6 +18,7 @@ import {
   DAY,
   getDidFromUri,
   HOUR,
+  isValidDid,
   parseAtUri,
   pluralize,
   takesKeyboardEvt,
@@ -66,6 +67,7 @@ import {
   getActionLabels,
 } from './subjectQuery'
 import { getMessageAccountAction } from './messageAccountAction'
+import { hasNoActionTag } from '@/subject/NoActionWarning'
 
 export type QuickActionProps = {
   subject: string
@@ -147,6 +149,20 @@ export const useQuickAction = (
 
   const isSubjectDid = subject.startsWith('did:')
   const isAccountAction = isSubjectDid || applyToAccount
+  const ownerStatus =
+    (isSubjectDid ? subjectStatus : record?.repo?.moderation?.subjectStatus) ??
+    repo?.moderation?.subjectStatus
+  const { data: fallbackOwnerStatus } = useSubjectStatusQuery(
+    subjectDid,
+    undefined,
+    !isSubjectDid &&
+      !!isValidDid(subjectDid) &&
+      !ownerStatus &&
+      !isFetchingSubject,
+  )
+  const owningAccountHasNoAction = hasNoActionTag(
+    ownerStatus ?? fallbackOwnerStatus,
+  )
   const recordCreatedAt =
     typeof record?.value?.createdAt === 'string'
       ? record.value.createdAt
@@ -1098,6 +1114,7 @@ export const useQuickAction = (
     messageAccountAction,
     profile,
     subjectStatus,
+    owningAccountHasNoAction,
     canManageChat,
     currentLabels,
     allLabels,
@@ -1180,12 +1197,14 @@ function useSubjectQuery(subject: string) {
 function useSubjectStatusQuery(
   subject: string,
   report?: QuickActionProps['report'],
+  enabled = true,
 ) {
   const labelerAgent = useLabelerAgent()
   const createSubjectFromId = useCreateSubjectFromId()
   return useQuery({
     // subject of the report
     queryKey: ['modSubjectStatus', { subject, reportEventId: report?.eventId }],
+    enabled,
     queryFn: async () => {
       const isMessage = parseAtUri(subject)?.collection === CollectionId.Message
       const {

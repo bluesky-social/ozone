@@ -10,11 +10,12 @@ import { EmailComposer } from 'components/email/Composer'
 import { EmailComposerData } from 'components/email/helpers'
 import { ActionPolicySelector } from '@/reports/ModerationForm/ActionPolicySelector'
 import { getBatchId, regenerateBatchId, setBatchId } from '@/lib/batchId'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'react-toastify'
 import { ModToolForm } from './ModToolForm'
 import { TakedownScheduleSelector } from '@/reports/ModerationForm/TakedownScheduleSelector'
 import { supportsBatchedWorkspaceEvent } from '@/mod-event/helpers/emitEvent'
+import { requiresNoActionCheck } from './noAction'
 
 export const WorkspacePanelActionForm = ({
   handleEmailSubmit,
@@ -24,6 +25,7 @@ export const WorkspacePanelActionForm = ({
   batchRequests,
   setBatchRequests,
   isSubmitting,
+  submitError,
 }: {
   handleEmailSubmit: (emailData: EmailComposerData) => Promise<void>
   modEventType: string
@@ -32,6 +34,7 @@ export const WorkspacePanelActionForm = ({
   batchRequests: boolean
   setBatchRequests: (enabled: boolean) => void
   isSubmitting: boolean
+  submitError?: ReactNode
 }) => {
   const [currentBatchId, setCurrentBatchId] = useState(getBatchId())
 
@@ -87,6 +90,7 @@ export const WorkspacePanelActionForm = ({
           <EmailComposer
             replacePlaceholders={false}
             handleSubmit={handleEmailSubmit}
+            submitError={submitError}
           />
         </div>
       ) : (
@@ -263,7 +267,10 @@ export const WorkspacePanelActionForm = ({
               type="submit"
               size="sm"
               form={WORKSPACE_FORM_ID}
-              disabled={isSubmitting}
+              disabled={
+                isSubmitting ||
+                (!!submitError && requiresNoActionCheck(modEventType))
+              }
             >
               Submit Action
             </ActionButton>
@@ -276,6 +283,7 @@ export const WorkspacePanelActionForm = ({
               Cancel
             </ActionButton>
           </div>
+          {submitError}
         </div>
       )}
     </div>

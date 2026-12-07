@@ -4,7 +4,7 @@ import { AtUri, ToolsOzoneVerificationGrantVerifications } from '@atproto/api'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-toastify'
 
-export const useVerifier = () => {
+export const useVerifier = (beforeSubmit?: () => Promise<void>) => {
   const labelerAgent = useLabelerAgent()
   const queryClient = useQueryClient()
 
@@ -12,6 +12,7 @@ export const useVerifier = () => {
     mutationFn: async (
       verifications: ToolsOzoneVerificationGrantVerifications.VerificationInput[],
     ) => {
+      await beforeSubmit?.()
       let verified = 0
       let failed = 0
 
@@ -48,6 +49,7 @@ export const useVerifier = () => {
 
   const revoke = useMutation({
     mutationFn: async (uris: string[]) => {
+      await beforeSubmit?.()
       const data: {
         revokedVerifications: string[]
         failedRevocations: string[]
