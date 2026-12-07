@@ -51,7 +51,7 @@ export const formatDateForInput = (date: Date) => {
 
 export const FIRST_EVENT_TIMESTAMP = '2022-11-01T00:00'
 const allTypes = Object.keys(MOD_EVENT_TITLES)
-const initialListState = {
+export const initialListState = {
   types: allTypes,
   includeAllUserRecords: false,
   commentFilter: { enabled: false, keyword: '' },
@@ -155,6 +155,31 @@ export type EventListState = Omit<
   selectedCollections: string[]
   ageAssuranceState?: string
   withStrike?: boolean
+}
+
+/**
+ * Whether filters narrow down the events, rather than picking the subject or
+ * the order.
+ */
+export function getHasEventFilter(listState: EventListState) {
+  return !!(
+    (listState.types.length > 0 &&
+      listState.types.length !== allTypes.length) ||
+    listState.includeAllUserRecords ||
+    listState.commentFilter.enabled ||
+    listState.createdBy ||
+    listState.batchId ||
+    listState.policies.length > 0 ||
+    listState.reportTypes.length > 0 ||
+    listState.addedLabels.length > 0 ||
+    listState.removedLabels.length > 0 ||
+    listState.addedTags.length > 0 ||
+    listState.removedTags.length > 0 ||
+    listState.subjectType ||
+    listState.selectedCollections.length > 0 ||
+    listState.ageAssuranceState ||
+    listState.withStrike === true
+  )
 }
 
 type EventListFilterPayload =
@@ -532,25 +557,7 @@ export const useModEventList = (
     if (props.global) context?.setModEvents(modEvents)
   }, [context, modEvents, props.global])
 
-  // Filters that narrow down the events, rather than picking the subject or
-  // the order.
-  const hasEventFilter =
-    (listState.types.length > 0 &&
-      listState.types.length !== allTypes.length) ||
-    listState.includeAllUserRecords ||
-    listState.commentFilter.enabled ||
-    listState.createdBy ||
-    listState.batchId ||
-    listState.policies.length > 0 ||
-    listState.reportTypes.length > 0 ||
-    listState.addedLabels.length > 0 ||
-    listState.removedLabels.length > 0 ||
-    listState.addedTags.length > 0 ||
-    listState.removedTags.length > 0 ||
-    listState.subjectType ||
-    listState.selectedCollections.length > 0 ||
-    listState.ageAssuranceState ||
-    listState.withStrike !== undefined
+  const hasEventFilter = getHasEventFilter(listState)
   const hasFilter = hasEventFilter || listState.subject || listState.oldestFirst
 
   const addToWorkspace = async () => {
