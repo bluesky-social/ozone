@@ -269,7 +269,7 @@ export const ModEventList = (
     ? 'error'
     : isInitialLoadingModEvents
       ? 'loading'
-      : noEvents
+      : noEvents && !editedPostVersions
         ? 'empty'
         : 'loaded'
 
