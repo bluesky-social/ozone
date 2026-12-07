@@ -163,6 +163,7 @@ export const ModEventList = (
     modEventsError,
     isInitialLoadingModEvents,
     hasFilter,
+    hasEventFilter,
     commentFilter,
     policies,
     subjectType,
@@ -194,6 +195,16 @@ export const ModEventList = (
   const editedPostVersions = isEditedPost(postVersions)
     ? postVersions
     : undefined
+  const timeline = mergePostEdits(
+    modEvents,
+    hasEventFilter ? undefined : editedPostVersions,
+    {
+      hasMoreEvents: !!hasMoreModEvents,
+      newestFirst: !oldestFirst,
+      createdAfter: toISODate(createdAfter),
+      createdBefore: toISODate(createdBefore),
+    },
+  )
   const subjectTitle = getSubjectTitle(modEvents?.[0]?.subject)
   const noEvents = modEvents.length === 0 && !isInitialLoadingModEvents
   const isShowingEventsByCreator = !!props.createdBy
@@ -269,7 +280,7 @@ export const ModEventList = (
     ? 'error'
     : isInitialLoadingModEvents
       ? 'loading'
-      : noEvents && !editedPostVersions
+      : timeline.length === 0
         ? 'empty'
         : 'loaded'
 
@@ -414,11 +425,7 @@ export const ModEventList = (
       {listState === 'loaded' && (
         <div>
           <ModToolProvider>
-            {mergePostEdits(
-              modEvents,
-              editedPostVersions,
-              !!hasMoreModEvents,
-            ).map((item) => {
+            {timeline.map((item) => {
               if (item.kind === 'edit') {
                 return (
                   <PostEditedItem
@@ -466,4 +473,10 @@ export const ModEventList = (
       )}
     </div>
   )
+}
+
+function toISODate(input: string | undefined) {
+  if (!input) return undefined
+  const date = new Date(input)
+  return isNaN(date.getTime()) ? undefined : date.toISOString()
 }

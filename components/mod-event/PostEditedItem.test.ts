@@ -26,13 +26,18 @@ function kinds(items: ReturnType<typeof mergePostEdits>) {
   )
 }
 
+const newestFirst = { hasMoreEvents: false, newestFirst: true }
+const oldestFirst = { hasMoreEvents: false, newestFirst: false }
+
 describe('mergePostEdits', () => {
   it('leaves events alone when the post was not edited', () => {
     const events = [event(2, '2026-11-19T10:03:00.000Z')]
-    expect(kinds(mergePostEdits(events, undefined, false))).toEqual(['event:2'])
-    expect(kinds(mergePostEdits(events, [version('v1')], false))).toEqual([
+    expect(kinds(mergePostEdits(events, undefined, newestFirst))).toEqual([
       'event:2',
     ])
+    expect(kinds(mergePostEdits(events, [version('v1')], newestFirst))).toEqual(
+      ['event:2'],
+    )
   })
 
   it('places the edit by time in newest-first lists', () => {
@@ -40,7 +45,7 @@ describe('mergePostEdits', () => {
       event(3, '2026-11-19T10:03:00.000Z'),
       event(1, '2026-11-19T10:01:00.000Z'),
     ]
-    expect(kinds(mergePostEdits(events, versions, false))).toEqual([
+    expect(kinds(mergePostEdits(events, versions, newestFirst))).toEqual([
       'event:3',
       'edit:v2',
       'event:1',
@@ -52,30 +57,68 @@ describe('mergePostEdits', () => {
       event(1, '2026-11-19T10:01:00.000Z'),
       event(3, '2026-11-19T10:03:00.000Z'),
     ]
-    expect(kinds(mergePostEdits(events, versions, false))).toEqual([
+    expect(kinds(mergePostEdits(events, versions, oldestFirst))).toEqual([
       'event:1',
       'edit:v2',
       'event:3',
     ])
   })
 
-  it('holds back edits older than the loaded page while more can load', () => {
+  it('uses the list order when only one event is loaded', () => {
+    const events = [event(1, '2026-11-19T10:01:00.000Z')]
+    expect(kinds(mergePostEdits(events, versions, oldestFirst))).toEqual([
+      'event:1',
+      'edit:v2',
+    ])
+    expect(kinds(mergePostEdits(events, versions, newestFirst))).toEqual([
+      'edit:v2',
+      'event:1',
+    ])
+  })
+
+  it('holds back edits past the loaded page while more can load', () => {
     const events = [
       event(4, '2026-11-19T10:04:00.000Z'),
       event(3, '2026-11-19T10:03:00.000Z'),
     ]
-    expect(kinds(mergePostEdits(events, versions, true))).toEqual([
-      'event:4',
-      'event:3',
-    ])
-    expect(kinds(mergePostEdits(events, versions, false))).toEqual([
+    expect(
+      kinds(
+        mergePostEdits(events, versions, {
+          ...newestFirst,
+          hasMoreEvents: true,
+        }),
+      ),
+    ).toEqual(['event:4', 'event:3'])
+    expect(kinds(mergePostEdits(events, versions, newestFirst))).toEqual([
       'event:4',
       'event:3',
       'edit:v2',
     ])
   })
 
+  it('leaves out edits outside the date range', () => {
+    const events = [event(3, '2026-11-19T10:03:00.000Z')]
+    expect(
+      kinds(
+        mergePostEdits(events, versions, {
+          ...newestFirst,
+          createdAfter: '2026-11-19T10:02:30.000Z',
+        }),
+      ),
+    ).toEqual(['event:3'])
+    expect(
+      kinds(
+        mergePostEdits([], versions, {
+          ...newestFirst,
+          createdBefore: '2026-11-19T10:01:00.000Z',
+        }),
+      ),
+    ).toEqual([])
+  })
+
   it('shows the edit when there are no events', () => {
-    expect(kinds(mergePostEdits([], versions, false))).toEqual(['edit:v2'])
+    expect(kinds(mergePostEdits([], versions, newestFirst))).toEqual([
+      'edit:v2',
+    ])
   })
 })

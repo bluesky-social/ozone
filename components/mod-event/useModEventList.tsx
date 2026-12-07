@@ -532,15 +532,15 @@ export const useModEventList = (
     if (props.global) context?.setModEvents(modEvents)
   }, [context, modEvents, props.global])
 
-  const hasFilter =
+  // Filters that narrow down the events, rather than picking the subject or
+  // the order.
+  const hasEventFilter =
     (listState.types.length > 0 &&
       listState.types.length !== allTypes.length) ||
     listState.includeAllUserRecords ||
     listState.commentFilter.enabled ||
     listState.createdBy ||
-    listState.subject ||
     listState.batchId ||
-    listState.oldestFirst ||
     listState.policies.length > 0 ||
     listState.reportTypes.length > 0 ||
     listState.addedLabels.length > 0 ||
@@ -551,6 +551,7 @@ export const useModEventList = (
     listState.selectedCollections.length > 0 ||
     listState.ageAssuranceState ||
     listState.withStrike !== undefined
+  const hasFilter = hasEventFilter || listState.subject || listState.oldestFirst
 
   const addToWorkspace = async () => {
     if (!showWorkspaceConfirmation) {
@@ -623,6 +624,7 @@ export const useModEventList = (
 
     // Derived data from state
     hasFilter,
+    hasEventFilter,
 
     showWorkspaceConfirmation,
     setShowWorkspaceConfirmation,

@@ -5,7 +5,7 @@ import {
   getChangedFields,
   VersionContent,
 } from '@/common/postVersions/VersionContent'
-import { formatEditDelay } from '@/common/postVersions/util'
+import { formatEditDelay, getVersionTime } from '@/common/postVersions/util'
 import { getVersionLabel, PostVersion } from '@/lib/postVersions'
 import { classNames } from '@/lib/util'
 import { ModEventViewWithDetails } from './useModEventList'
@@ -30,7 +30,7 @@ export function PostEditedItem({
   version: PostVersion
   previous: PostVersion
 }) {
-  const editedAt = version.editedAt ?? version.indexedAt
+  const editedAt = getVersionTime(version)
   const changed = getChangedFields(version, previous)
   const delay = formatEditDelay(version)
 
@@ -113,13 +113,23 @@ type TimelineItem =
 
 /**
  * Merges post edits into a page of moderation events, keeping the events'
- * sort order. While more events can still load, edits older than the last
- * loaded event are left out so they don't jump around as pages arrive.
+ * sort order. While more events can still load, edits past the last loaded
+ * event are left out so they don't jump around as pages arrive.
  */
 export function mergePostEdits(
   modEvents: ModEventViewWithDetails[],
   versions: PostVersion[] | undefined,
-  hasMoreEvents: boolean,
+  {
+    hasMoreEvents,
+    newestFirst,
+    createdAfter,
+    createdBefore,
+  }: {
+    hasMoreEvents: boolean
+    newestFirst: boolean
+    createdAfter?: string
+    createdBefore?: string
+  },
 ): TimelineItem[] {
   const items: TimelineItem[] = modEvents.map((modEvent) => ({
     kind: 'event',
@@ -128,13 +138,13 @@ export function mergePostEdits(
   }))
   if (!versions || versions.length < 2) return items
 
-  const first = modEvents[0]?.createdAt
   const last = modEvents.at(-1)?.createdAt
-  const newestFirst = !first || !last || first >= last
 
   for (let i = 1; i < versions.length; i++) {
     const version = versions[i]
-    const time = version.editedAt ?? version.indexedAt
+    const time = getVersionTime(version)
+    if (createdAfter && time < createdAfter) continue
+    if (createdBefore && time > createdBefore) continue
     if (hasMoreEvents && last) {
       const isLoaded = newestFirst ? time >= last : time <= last
       if (!isLoaded) continue
