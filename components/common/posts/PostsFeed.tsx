@@ -226,18 +226,27 @@ function PostContent({
   item: AppBskyFeedDefs.FeedViewPost
   dense?: boolean
 }) {
-  const { uri } = item.post
+  const { cid } = item.post
   const [needsTranslation, setNeedsTranslation] = useState(false)
   const primaryLanguage = 'en'
   const translatorUrl = getTranslatorLink(
     primaryLanguage,
     (item.post.record as undefined | { text?: string })?.text || '',
   )
+  // Keyed on the CID so that switching between versions of an edited post,
+  // which share a URI, checks the version on screen.
   useEffect(() => {
-    isPostInLanguage(item.post, [primaryLanguage]).then((isPostInPrimaryLang) =>
-      setNeedsTranslation(!isPostInPrimaryLang),
+    let isCurrent = true
+    isPostInLanguage(item.post, [primaryLanguage]).then(
+      (isPostInPrimaryLang) => {
+        if (isCurrent) setNeedsTranslation(!isPostInPrimaryLang)
+      },
     )
-  }, [uri])
+    return () => {
+      isCurrent = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cid])
   return (
     <div
       className={`${
