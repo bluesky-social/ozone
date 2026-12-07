@@ -1,5 +1,5 @@
 import { ActionButton } from '@/common/buttons'
-import { Checkbox } from '@/common/forms'
+import { Checkbox, Select } from '@/common/forms'
 import { LoadMoreButton } from '@/common/LoadMoreButton'
 import { HelpTooltip } from '@/common/HelpTooltip'
 import { ArrowPathIcon, FunnelIcon } from '@heroicons/react/24/outline'
@@ -7,7 +7,10 @@ import { Card } from '@/common/Card'
 import { TextWithLinks } from '@/common/TextWithLinks'
 import { ModEventItem } from '@/mod-event/EventItem'
 import { ModToolProvider } from '@/mod-event/ModToolContext'
-import { MOD_EVENT_TITLES } from '@/mod-event/constants'
+import {
+  DEFAULT_MOD_EVENT_PAGE_SIZE,
+  MOD_EVENT_TITLES,
+} from '@/mod-event/constants'
 import Link from 'next/link'
 import { useRef, useState } from 'react'
 import { ModeratorDateRangePicker } from './ModeratorDateRangePicker'
@@ -22,6 +25,7 @@ import {
   moderatorSummaryDays,
   reportReviewHref,
   supportsModeratorLiveRefresh,
+  type ActivityParams,
   type ActivityRow,
   type ModeratorFilters,
   type ModeratorRange,
@@ -59,7 +63,9 @@ export function ModeratorAnalytics({
 }) {
   const container = useRef<HTMLElement>(null)
   const [liveRefresh, setLiveRefresh] = useState(false)
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_MOD_EVENT_PAGE_SIZE)
   const range = moderatorRange(filters, reviewTime)
+  const params = range && activityParams(filters, range, pageSize)
   const error = activityFilterError(filters)
   const selectModerator = (did: string) => {
     if (filters.period === 'TimeBlock')
@@ -90,12 +96,28 @@ export function ModeratorAnalytics({
             />
           )}
           <div className="mx-auto w-full max-w-3xl space-y-5">
-            <div className="flex items-center gap-2">
-              <h2 className="font-semibold">Activity history</h2>
-              <HelpTooltip
-                label="About activity history"
-                content="Includes this moderator’s report activity and moderation events across all queues within the selected time range. Activity types narrows the list. Automated activity is excluded. Timestamps are shown in UTC."
-              />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="font-semibold">Activity history</h2>
+                <HelpTooltip
+                  label="About activity history"
+                  content="Includes this moderator’s report activity and moderation events across all queues within the selected time range. Activity types narrows the list. Automated activity is excluded. Timestamps are shown in UTC."
+                />
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                Entries per page
+                <Select
+                  className="py-1 pl-2 pr-8 text-sm"
+                  value={pageSize}
+                  onChange={(event) => setPageSize(Number(event.target.value))}
+                >
+                  {[25, 50, 75, 100].map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </Select>
+              </label>
             </div>
             <ActivityFilters
               key={filters.moderatorDid}
@@ -128,11 +150,11 @@ export function ModeratorAnalytics({
             />
             {error ? (
               <p role="alert">{error}</p>
-            ) : range ? (
+            ) : params ? (
               <ModeratorActivityHistory
-                key={JSON.stringify(activityParams(filters, range))}
-                filters={filters}
-                range={range}
+                key={JSON.stringify(params)}
+                params={params}
+                period={filters.period}
                 liveRefresh={liveRefresh}
                 onCurrentPeriod={() =>
                   onReviewTimeChange(filters.period, Date.now())
@@ -339,18 +361,18 @@ function ActivityFilters({
 }
 
 function ModeratorActivityHistory({
-  filters,
-  range,
+  params,
+  period,
   liveRefresh,
   onCurrentPeriod,
 }: {
-  filters: ModeratorFilters
-  range: ModeratorRange
+  params: ActivityParams
+  period: ModeratorFilters['period']
   liveRefresh: boolean
   onCurrentPeriod: () => void
 }) {
   const container = useRef<HTMLDivElement>(null)
-  const query = useModeratorActivity(filters, range, container, liveRefresh)
+  const query = useModeratorActivity(params, period, container, liveRefresh)
   if (activityAccessDenied(query.error))
     return (
       <p role="alert">
