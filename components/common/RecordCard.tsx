@@ -46,6 +46,7 @@ import {
 } from '@/lib/postVersions'
 import { PostVersionsIndicator } from './postVersions/PostVersionsIndicator'
 import { EditedAfterReportNotice } from './postVersions/EditedAfterReportNotice'
+import { VersionsUnavailable } from './postVersions/VersionsUnavailable'
 import { ProfileLinkCard } from './profileLinks/ProfileLinkCard'
 import { SiteStandardDocument } from './externalRecords/SiteStandardDocument'
 import { SiteStandardPublication } from './externalRecords/SiteStandardPublication'
@@ -246,7 +247,10 @@ function PostCard({
     !!error ||
     (AppBskyFeedDefs.isThreadViewPost(data?.thread) &&
       !!data.thread.post.editedAt)
-  const { data: versions } = usePostVersions(uri, mayBeEdited)
+  const { data: versions, isError: versionsFailed } = usePostVersions(
+    uri,
+    mayBeEdited,
+  )
   const isEdited = isEditedPost(versions)
   const { data: reports } = useVersionReports(uri, isEdited)
   const [selectedCid, setSelectedCid] = useState<string>()
@@ -379,7 +383,18 @@ function PostCard({
   const thread = data.thread
 
   return (
-    <RecordWithSnapshots uri={uri} extraControls={versionsIndicator}>
+    <RecordWithSnapshots
+      uri={uri}
+      extraControls={
+        versionsFailed && thread.post.editedAt ? (
+          <VersionsUnavailable>
+            Edited &middot; couldn&apos;t load versions
+          </VersionsUnavailable>
+        ) : (
+          versionsIndicator
+        )
+      }
+    >
       {(selectedSnapshot) => {
         // If a snapshot is selected, modify the post data to show the snapshot
         const postItem = selectedSnapshot

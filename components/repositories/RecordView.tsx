@@ -42,6 +42,7 @@ import {
 import { PostVersionsList } from '@/common/postVersions/PostVersionsList'
 import { EditedBadge } from '@/common/postVersions/VersionBadges'
 import { EditedAfterReportNotice } from '@/common/postVersions/EditedAfterReportNotice'
+import { VersionsUnavailable } from '@/common/postVersions/VersionsUnavailable'
 
 enum Views {
   Details,
@@ -102,7 +103,7 @@ export function RecordView({
     ? `@${record.repo.handle}`
     : 'unknown'
   const isListRecord = atUri?.collection === CollectionId.List
-  const { data: versions } = usePostVersions(uri)
+  const { data: versions, isError: versionsFailed } = usePostVersions(uri)
   const isEdited = isEditedPost(versions)
   const { data: reports } = useVersionReports(uri, isEdited)
 
@@ -197,6 +198,14 @@ export function RecordView({
                 onReport={onReport}
                 onShowActionPanel={onShowActionPanel}
               />
+              {versionsFailed && (
+                <div className="mx-auto mt-4 max-w-5xl px-4 sm:px-6 lg:px-8">
+                  <VersionsUnavailable>
+                    Couldn&apos;t load this post&apos;s versions, so any earlier
+                    versions aren&apos;t shown.
+                  </VersionsUnavailable>
+                </div>
+              )}
               {isEdited && versions && (
                 <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
                   <EditedAfterReportNotice

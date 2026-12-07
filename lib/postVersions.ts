@@ -36,9 +36,13 @@ export function usePostVersions(uri: string | undefined, enabled = true) {
         })
         // The AppView returns versions newest first.
         return [...data.versions].reverse()
-      } catch {
-        // Missing or deleted posts have no versions to show.
-        return []
+      } catch (e) {
+        // Missing, deleted and blocked posts have no versions to show. Any
+        // other failure must surface, or an edited post looks unedited.
+        if ((e as { error?: string } | undefined)?.error === 'NotFound') {
+          return []
+        }
+        throw e
       }
     },
   })
