@@ -5,6 +5,7 @@ import { HelpTooltip } from '@/common/HelpTooltip'
 import { ArrowPathIcon, FunnelIcon } from '@heroicons/react/24/outline'
 import { Card } from '@/common/Card'
 import { TextWithLinks } from '@/common/TextWithLinks'
+import { formatLocalTimestamp } from '@/lib/util'
 import { ModEventItem } from '@/mod-event/EventItem'
 import { ModToolProvider } from '@/mod-event/ModToolContext'
 import {
@@ -101,7 +102,7 @@ export function ModeratorAnalytics({
                 <h2 className="font-semibold">Activity history</h2>
                 <HelpTooltip
                   label="About activity history"
-                  content="Includes this moderator’s report activity and moderation events across all queues within the selected time range. Activity types narrows the list. Automated activity is excluded. Timestamps are shown in UTC."
+                  content="Includes this moderator’s report activity and moderation events across all queues within the selected time range. Activity types narrows the list. Automated activity is excluded. Timestamps are shown in your local time zone."
                 />
               </div>
               <label className="flex items-center gap-2 text-sm">
@@ -418,12 +419,6 @@ function ModeratorActivityHistory({
   )
 }
 
-const activityDateFormatter = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
-  timeZone: 'UTC',
-})
-
 export function ActivityStream({ rows }: { rows: ActivityRow[] }) {
   if (!rows.length) return null
   return (
@@ -440,7 +435,6 @@ export function ActivityStream({ rows }: { rows: ActivityRow[] }) {
                 showContentDetails={false}
                 showContentAuthor={false}
                 showContentPreview={false}
-                useUtc
                 context={<ActivityContext row={row} />}
               />
             ) : (
@@ -456,8 +450,7 @@ export function ActivityStream({ rows }: { rows: ActivityRow[] }) {
                       {' '}
                       at{' '}
                       <time dateTime={row.createdAt}>
-                        {activityDateFormatter.format(new Date(row.createdAt))}{' '}
-                        UTC
+                        {formatLocalTimestamp(row.createdAt)}
                       </time>
                     </i>
                   </p>

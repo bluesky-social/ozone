@@ -462,6 +462,15 @@ export function formatDuration(seconds: number): string {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
 }
 
+const localTimestampFormatter = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+
+export function formatLocalTimestamp(dateTime: string) {
+  return localTimestampFormatter.format(new Date(dateTime))
+}
+
 export const numberToString = (value: number | string | undefined) => {
   if (value === undefined) return '-'
   if (typeof value === 'number' && (isNaN(value) || !isFinite(value))) {
