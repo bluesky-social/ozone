@@ -36,9 +36,17 @@ import {
   useWorkspaceRemoveItemsMutation,
 } from '@/workspace/hooks'
 
-import type { JSX } from 'react'
+import { useState, type JSX } from 'react'
 import { VerificationBadge } from 'components/verification/Badge'
 import { RecordWithSnapshots } from './snapshots/RecordWithSnapshots'
+import {
+  isEditedPost,
+  usePostVersions,
+  useVersionReports,
+} from '@/lib/postVersions'
+import { PostVersionsIndicator } from './postVersions/PostVersionsIndicator'
+import { EditedAfterReportNotice } from './postVersions/EditedAfterReportNotice'
+import { VersionsUnavailable } from './postVersions/VersionsUnavailable'
 import { ProfileLinkCard } from './profileLinks/ProfileLinkCard'
 import { SiteStandardDocument } from './externalRecords/SiteStandardDocument'
 import { SiteStandardPublication } from './externalRecords/SiteStandardPublication'
@@ -218,7 +226,6 @@ function PostCard({
   isAuthorDeactivated?: boolean
 }) {
   const labelerAgent = useLabelerAgent()
-
   const { error, data } = useQuery({
     retry: false,
     queryKey: ['postCard', { uri }],
@@ -231,10 +238,60 @@ function PostCard({
     },
   })
 
+  /*
+   * Only look up versions for edited posts, so a page of report cards doesn't
+   * make a request per post. Taken-down posts fail getPostThread, but
+   * getPostVersions still returns them through Ozone.
+   */
+  const mayBeEdited =
+    !!error ||
+    (AppBskyFeedDefs.isThreadViewPost(data?.thread) &&
+      !!data.thread.post.editedAt)
+  const { data: versions, isError: versionsFailed } = usePostVersions(
+    uri,
+    mayBeEdited,
+  )
+  const isEdited = isEditedPost(versions)
+  const { data: reports } = useVersionReports(uri, isEdited)
+  const [selectedCid, setSelectedCid] = useState<string>()
+  const viewingVersion = isEdited
+    ? (versions?.find((v) => v.cid === selectedCid) ?? versions?.at(-1))
+    : undefined
+  const versionsIndicator =
+    isEdited && versions ? (
+      <PostVersionsIndicator
+        versions={versions}
+        viewingCid={viewingVersion?.cid}
+        reports={reports}
+        onSelectVersion={setSelectedCid}
+      />
+    ) : undefined
+  const editedNotice =
+    isEdited && versions ? (
+      <EditedAfterReportNotice
+        className="mb-2"
+        versions={versions}
+        viewingCid={viewingVersion?.cid}
+        reports={reports}
+        onSelectVersion={setSelectedCid}
+      />
+    ) : null
+
   if (error) {
     // Temp fallback for taken-down posts, re: TODO above
     return (
-      <RecordWithSnapshots uri={uri}>
+      <RecordWithSnapshots
+        uri={uri}
+        extraControls={
+          versionsFailed ? (
+            <VersionsUnavailable>
+              Couldn&apos;t load post versions
+            </VersionsUnavailable>
+          ) : (
+            versionsIndicator
+          )
+        }
+      >
         {(selectedSnapshot) => {
           if (selectedSnapshot?.ozoneValue?.thread?.post) {
             return (
@@ -256,6 +313,21 @@ function PostCard({
                   selectedSnapshot.value as unknown as ToolsOzoneModerationDefs.RecordViewDetail
                 }
               />
+            )
+          }
+          if (viewingVersion) {
+            return (
+              <>
+                {editedNotice}
+                <PostAsCard
+                  dense
+                  showLabels={showLabels}
+                  item={{ post: viewingVersion }}
+                  isAuthorTakendown={isAuthorTakendown}
+                  isAuthorDeactivated={isAuthorDeactivated}
+                  controls={['like', 'repost', 'workspace']}
+                />
+              </>
             )
           }
           return (
@@ -322,7 +394,18 @@ function PostCard({
   const thread = data.thread
 
   return (
-    <RecordWithSnapshots uri={uri}>
+    <RecordWithSnapshots
+      uri={uri}
+      extraControls={
+        versionsFailed && thread.post.editedAt ? (
+          <VersionsUnavailable>
+            Edited &middot; couldn&apos;t load versions
+          </VersionsUnavailable>
+        ) : (
+          versionsIndicator
+        )
+      }
+    >
       {(selectedSnapshot) => {
         // If a snapshot is selected, modify the post data to show the snapshot
         const postItem = selectedSnapshot
@@ -333,19 +416,29 @@ function PostCard({
                 record: selectedSnapshot.value,
               },
             }
-          : { post: thread.post }
+          : {
+              // A version's counts cover only its own CID, so the current
+              // version comes from the thread for the post's full counts.
+              post:
+                viewingVersion && viewingVersion.cid !== thread.post.cid
+                  ? viewingVersion
+                  : thread.post,
+            }
 
         return (
-          <PostAsCard
-            dense
-            showLabels={showLabels}
-            parent={thread.parent}
-            item={postItem}
-            isAuthorTakendown={isAuthorTakendown}
-            isAuthorDeactivated={isAuthorDeactivated}
-            className="p-2 rounded-sm"
-            controls={['like', 'repost', 'workspace']}
-          />
+          <>
+            {!selectedSnapshot && editedNotice}
+            <PostAsCard
+              dense
+              showLabels={showLabels}
+              parent={thread.parent}
+              item={postItem}
+              isAuthorTakendown={isAuthorTakendown}
+              isAuthorDeactivated={isAuthorDeactivated}
+              className="p-2 rounded-sm"
+              controls={['like', 'repost', 'workspace']}
+            />
+          </>
         )
       }}
     </RecordWithSnapshots>
