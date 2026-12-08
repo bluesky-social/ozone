@@ -866,14 +866,12 @@ export const ModEventItem = ({
   showContentDetails,
   showContentAuthor,
   showContentPreview,
-  useUtc,
   context,
 }: {
   modEvent: ModEventViewWithDetails
   showContentDetails: boolean
   showContentAuthor: boolean
   showContentPreview: boolean
-  useUtc?: boolean
   context?: ReactNode
 }) => {
   let eventItem: JSX.Element = (
@@ -1047,7 +1045,7 @@ export const ModEventItem = ({
   return (
     <div className="mt-4">
       <ItemTitle
-        {...{ modEvent, showContentDetails, showContentAuthor, useUtc, context }}
+        {...{ modEvent, showContentDetails, showContentAuthor, context }}
       />
       <Card>
         {eventItem}

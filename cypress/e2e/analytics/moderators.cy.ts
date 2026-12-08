@@ -207,7 +207,18 @@ describe('Moderator activity review', () => {
       .should('contain', 'Moderation event')
       .and('contain', 'Enforcement rationale')
       .and('contain', 'spam')
-      .and('contain', 'UTC')
+    cy.window().then((win) => {
+      const formatter = new win.Intl.DateTimeFormat('en-US', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+      for (const { id, source, createdAt } of [row(3, 'event'), row(2)]) {
+        cy.get(`[data-activity-id="${source}:${id}"] time`).should(($time) => {
+          expect($time).to.have.attr('datetime', createdAt)
+          expect($time).to.have.text(formatter.format(new win.Date(createdAt)))
+        })
+      }
+    })
     cy.contains('Review rationale').should('exist')
     cy.contains('summary', 'Inspect').should('not.exist')
     cy.get('[aria-label="Activity queue"]').should('not.exist')

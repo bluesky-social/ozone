@@ -1,4 +1,5 @@
 import { DM_DISABLE_TAG } from '@/lib/constants'
+import { formatLocalTimestamp } from '@/lib/util'
 import { SubjectOverview } from '@/reports/SubjectOverview'
 import {
   ToolsOzoneModerationDefs,
@@ -10,32 +11,18 @@ import { MOD_EVENTS } from './constants'
 
 import type { JSX, ReactNode } from 'react'
 
-const dateFormatter = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-})
-const utcDateFormatter = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
-  timeZone: 'UTC',
-})
-
 export const ItemTitle = ({
   modEvent,
   showContentDetails,
   showContentAuthor,
-  useUtc = false,
   context,
 }: {
   modEvent: ModEventViewWithDetails
   showContentDetails: boolean
   showContentAuthor: boolean
-  useUtc?: boolean
   context?: ReactNode
 }) => {
-  const createdAt = useUtc
-    ? `${utcDateFormatter.format(new Date(modEvent.createdAt))} UTC`
-    : dateFormatter.format(new Date(modEvent.createdAt))
+  const createdAt = formatLocalTimestamp(modEvent.createdAt)
   let eventTitle: JSX.Element | string = 'Event'
   let eventColor = ''
   if (ToolsOzoneModerationDefs.isModEventEscalate(modEvent.event)) {
