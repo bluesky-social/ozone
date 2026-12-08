@@ -6,6 +6,12 @@ import {
 } from './useModEventList'
 import { LoadMoreButton } from '@/common/LoadMoreButton'
 import { ModEventItem } from './EventItem'
+import {
+  EventVersionChip,
+  mergePostEdits,
+  PostEditedItem,
+} from './PostEditedItem'
+import { isEditedPost, usePostVersions } from '@/lib/postVersions'
 import { Dropdown, DropdownItem } from '@/common/Dropdown'
 import { ArchiveBoxXMarkIcon, ChevronDownIcon } from '@heroicons/react/20/solid'
 import { getSubjectTitle } from './helpers/subject'
@@ -157,6 +163,7 @@ export const ModEventList = (
     modEventsError,
     isInitialLoadingModEvents,
     hasFilter,
+    hasEventFilter,
     commentFilter,
     policies,
     subjectType,
@@ -184,6 +191,20 @@ export const ModEventList = (
 
   const [showFiltersPanel, setShowFiltersPanel] = useState(false)
   const isEntireHistoryView = !props.subject && !props.createdBy
+  const { data: postVersions } = usePostVersions(subject)
+  const editedPostVersions = isEditedPost(postVersions)
+    ? postVersions
+    : undefined
+  const timeline = mergePostEdits(
+    modEvents,
+    hasEventFilter ? undefined : editedPostVersions,
+    {
+      hasMoreEvents: !!hasMoreModEvents,
+      newestFirst: !oldestFirst,
+      createdAfter: toISODate(createdAfter),
+      createdBefore: toISODate(createdBefore),
+    },
+  )
   const subjectTitle = getSubjectTitle(modEvents?.[0]?.subject)
   const noEvents = modEvents.length === 0 && !isInitialLoadingModEvents
   const isShowingEventsByCreator = !!props.createdBy
@@ -259,7 +280,7 @@ export const ModEventList = (
     ? 'error'
     : isInitialLoadingModEvents
       ? 'loading'
-      : noEvents
+      : timeline.length === 0
         ? 'empty'
         : 'loaded'
 
@@ -404,11 +425,30 @@ export const ModEventList = (
       {listState === 'loaded' && (
         <div>
           <ModToolProvider>
-            {modEvents.map((modEvent) => {
+            {timeline.map((item) => {
+              if (item.kind === 'edit') {
+                return (
+                  <PostEditedItem
+                    key={`edit-${item.version.cid}`}
+                    uri={subject ?? ''}
+                    version={item.version}
+                    previous={item.previous}
+                  />
+                )
+              }
+              const { modEvent } = item
               return (
                 <ModEventItem
                   key={modEvent.id}
                   modEvent={modEvent}
+                  context={
+                    editedPostVersions ? (
+                      <EventVersionChip
+                        modEvent={modEvent}
+                        versions={editedPostVersions}
+                      />
+                    ) : undefined
+                  }
                   showContentAuthor={
                     // isEntireHistoryView means user is viewing the events page so
                     // we need to provide context for each event and link to content details
@@ -433,4 +473,10 @@ export const ModEventList = (
       )}
     </div>
   )
+}
+
+function toISODate(input: string | undefined) {
+  if (!input) return undefined
+  const date = new Date(input)
+  return isNaN(date.getTime()) ? undefined : date.toISOString()
 }

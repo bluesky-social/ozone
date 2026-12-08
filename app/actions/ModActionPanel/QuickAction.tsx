@@ -44,6 +44,7 @@ import { ConversationSubjectWarning } from '@/dms/ConversationSubjectWarning'
 import { EmailComposer, EmailComposerFields } from 'components/email/Composer'
 import { PriorityScore } from '@/subject/PriorityScore'
 import { Alert } from '@/common/Alert'
+import { NoActionWarning } from '@/subject/NoActionWarning'
 import { TextWithLinks } from '@/common/TextWithLinks'
 import { VerificationActionButton } from 'components/verification/ActionButton'
 import { AgeAssuranceBadge } from '@/mod-event/AgeAssuranceStateBadge'
@@ -155,6 +156,7 @@ function Form(
     messageAccountAction,
     profile,
     subjectStatus,
+    owningAccountHasNoAction,
     selectedSeverityLevelName,
     canManageChat,
     currentLabels,
@@ -286,6 +288,7 @@ function Form(
                   </datalist>
                 </FormLabel>
               </div>
+              {owningAccountHasNoAction && <NoActionWarning />}
               {/* PREVIEWS */}
               <div className="max-w-xl">
                 <PreviewCard

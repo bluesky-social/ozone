@@ -1,5 +1,6 @@
 'use client'
 import { Alert } from '@/common/Alert'
+import { NoActionWarning } from '@/subject/NoActionWarning'
 import { Loading } from '@/common/Loader'
 import { PreviewCard } from '@/common/PreviewCard'
 import { TextWithLinks } from '@/common/TextWithLinks'
@@ -913,6 +914,7 @@ export function ReportDetailLayout(props: {
     messageAccountAction,
     profile,
     subjectStatus,
+    owningAccountHasNoAction,
     selectedSeverityLevelName,
     canManageChat,
     currentLabels,
@@ -1242,6 +1244,7 @@ export function ReportDetailLayout(props: {
 
           <ViewersIndicator viewers={viewers} onClickDid={onClickDid} />
 
+          {owningAccountHasNoAction && <NoActionWarning />}
           {profile && (
             <div className="mb-3">
               <HighProfileWarning profile={profile} />

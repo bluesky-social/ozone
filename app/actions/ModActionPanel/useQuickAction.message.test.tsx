@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   compileTakedownEmail: vi.fn().mockReturnValue('email'),
   invalidateQueries: vi.fn().mockResolvedValue(undefined),
   refetch: vi.fn().mockResolvedValue(undefined),
+  accountStatus: undefined as { tags: string[] } | undefined,
   repo: {
     did: 'did:plc:alice',
     labels: [{ val: 'existing', src: 'did:plc:labeler' }],
@@ -56,19 +57,35 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   return {
     ...actual,
     useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
-    useQuery: ({ queryKey }: { queryKey: string[] }) => ({
-      data:
-        queryKey[0] === 'modActionSubject'
-          ? {
-              repo: mocks.repo,
-              record: mocks.record,
-              labels: [{ val: 'message-only' }],
-            }
-          : undefined,
-      isFetching: false,
-      isError: false,
-      refetch: mocks.refetch,
-    }),
+    useQuery: ({
+      queryKey: [key, params],
+      enabled = true,
+    }: {
+      queryKey: [string, (string | { subject?: string })?]
+      enabled?: boolean
+    }) => {
+      let data
+      if (key === 'modActionSubject') {
+        data = {
+          repo: params === record ? undefined : mocks.repo,
+          record: mocks.record,
+          labels: [{ val: 'message-only' }],
+        }
+      } else if (
+        enabled &&
+        key === 'modSubjectStatus' &&
+        typeof params === 'object' &&
+        params.subject === 'did:plc:alice'
+      ) {
+        data = mocks.accountStatus
+      }
+      return {
+        data,
+        isFetching: false,
+        isError: false,
+        refetch: mocks.refetch,
+      }
+    },
   }
 })
 vi.mock('@/shell/ConfigurationContext', () => ({
@@ -145,6 +162,7 @@ beforeEach(() => {
   mocks.effects = []
   mocks.submissions = []
   mocks.recommendation = null
+  mocks.accountStatus = undefined
   mocks.record.labels = []
   mocks.refetch.mockClear()
   mocks.invalidateQueries.mockClear()
@@ -185,6 +203,11 @@ beforeEach(() => {
   )
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it('loads the owning account status for warnings when a record has no embedded account status', () => {
+  mocks.accountStatus = { tags: ['no-action'] }
+  expect(capture(record).owningAccountHasNoAction).toBe(true)
+})
 
 describe('record label replacement', () => {
   const recordSubject = {

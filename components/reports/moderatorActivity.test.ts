@@ -33,7 +33,7 @@ describe('moderator review state', () => {
         startDate: `${start}T00:00:00.000Z`,
         endDate: '2026-04-05T00:00:00.000Z',
       })
-      expect(activityParams(filters, window)).toMatchObject({
+      expect(activityParams(filters, window, 50)).toMatchObject({
         createdAfter: `${start}T00:00:00.000Z`,
         createdBefore: '2026-04-06T00:00:00.000Z',
       })
@@ -44,7 +44,7 @@ describe('moderator review state', () => {
     const filters = readModeratorFilters(new URLSearchParams('period=Today'))
     expect(filters.period).toBe('Today')
     expect(
-      activityParams(filters, moderatorPresetRange('Today', '2026-12-31')),
+      activityParams(filters, moderatorPresetRange('Today', '2026-12-31'), 50),
     ).toMatchObject({
       createdAfter: '2026-12-31T00:00:00.000Z',
       createdBefore: '2027-01-01T00:00:00.000Z',
@@ -174,13 +174,12 @@ describe('moderator review state', () => {
       ),
     )
     const window = moderatorPresetRange('7d', day)
-    expect(activityParams(filters, window)).toMatchObject({
+    const params = activityParams(filters, window, 50)
+    expect(params).toMatchObject({
       types: ['closeActivity'],
     })
-    expect(activityParams(filters, window)).not.toHaveProperty('queueId')
-    expect(activityParams(filters, window)).not.toHaveProperty(
-      'includeAutomated',
-    )
+    expect(params).not.toHaveProperty('queueId')
+    expect(params).not.toHaveProperty('includeAutomated')
     expect(moderatorStatsParams(filters.moderatorDid, window)).toEqual({
       moderatorDid: filters.moderatorDid,
       startDate: '2026-03-30T00:00:00.000Z',
@@ -214,7 +213,7 @@ describe('moderator review state', () => {
     })
     expect(directory.get('memberQueue')).toBe('42')
     expect(
-      activityParams(filters, moderatorPresetRange('Today', day)),
+      activityParams(filters, moderatorPresetRange('Today', day), 50),
     ).not.toHaveProperty('queueId')
     expect(
       moderatorStatsParams(
@@ -249,9 +248,10 @@ describe('moderator review state', () => {
     })
     const filters = readModeratorFilters(query)
     const window = moderatorRange(filters, Date.parse(day))!
-    expect(activityParams(filters, window)).toMatchObject({
+    expect(activityParams(filters, window, 100)).toMatchObject({
       createdAfter: '2026-11-29T22:00:00.000Z',
       createdBefore: '2026-11-30T02:00:00.000Z',
+      limit: 100,
     })
     expect(moderatorStatsParams(filters.moderatorDid, window)).toMatchObject({
       startDate: '2026-11-29T00:00:00.000Z',

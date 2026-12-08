@@ -4,7 +4,7 @@ import {
   LockClosedIcon,
 } from '@heroicons/react/24/solid'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'react-toastify'
 import Link from 'next/link'
 
@@ -32,7 +32,9 @@ type Accounts = Account[] | (() => Account[])
 const describeAccounts = (accounts: Account[]) =>
   accounts.length === 1 ? `@${accounts[0].handle}` : `${accounts.length} accounts`
 
-const useRevokeCredentialsMutation = () => {
+const useRevokeCredentialsMutation = (
+  validateSubjects?: (subjects: string[]) => Promise<void>,
+) => {
   const labelerAgent = useLabelerAgent()
   return useMutation({
     mutationFn: async ({
@@ -48,6 +50,8 @@ const useRevokeCredentialsMutation = () => {
       comment?: string
       externalUrl?: string
     }) => {
+      await validateSubjects?.(accounts.map(({ did }) => did))
+
       let emailContent: string
       if (emailTemplate) {
         const [{ remark }, { default: remarkHtml }] = await Promise.all([
@@ -170,8 +174,10 @@ const useRevokeCredentialsMutation = () => {
 }
 
 // keeping data management with outside deps together here to help test component separately (mutations, data fetching)
-function useRevokeCredentialsData() {
-  const mutation = useRevokeCredentialsMutation()
+function useRevokeCredentialsData(
+  validateSubjects?: (subjects: string[]) => Promise<void>,
+) {
+  const mutation = useRevokeCredentialsMutation(validateSubjects)
   const { data: actionTemplatesSetting } = useActionCommunicationTemplates()
   const { data: communicationTemplates } = useCommunicationTemplateList({})
 
@@ -232,6 +238,7 @@ type RevokeCredentialsFormProps = {
   error: ReturnType<typeof useRevokeCredentialsMutation>['error']
   emailTemplate?: ToolsOzoneCommunicationDefs.TemplateView
   revokeCredentialsTemplateId?: string
+  submitError?: ReactNode
 }
 
 export const RevokeCredentialsForm = ({
@@ -243,6 +250,7 @@ export const RevokeCredentialsForm = ({
   emailTemplate,
   revokeCredentialsTemplateId,
   onSuccess,
+  submitError,
 }: RevokeCredentialsFormProps) => {
   const [accountsToRevoke, setAccountsToRevoke] = useState<Account[]>([])
   const {
@@ -377,11 +385,12 @@ export const RevokeCredentialsForm = ({
         appearance="primary"
         size="sm"
         onClick={handleRequestRevoke}
-        disabled={isLoading || !comment.trim()}
+        disabled={!!submitError || isLoading || !comment.trim()}
       >
         <LockClosedIcon className="h-3 w-3 mr-1" />
         {isLoading ? 'Revoking...' : 'Revoke Credentials'}
       </ActionButton>
+      {submitError}
 
       <ConfirmationModal
         isOpen={isRevokeModalOpen}
@@ -398,7 +407,9 @@ export const RevokeCredentialsForm = ({
         confirmButtonText={
           isLoading ? 'Revoking...' : 'Yes, Revoke Credentials'
         }
-        confirmButtonDisabled={isLoading || !accountsToRevoke.length}
+        confirmButtonDisabled={
+          !!submitError || isLoading || !accountsToRevoke.length
+        }
         onConfirm={handleRevokeCredentials}
         error={error?.message}
       />
@@ -407,13 +418,18 @@ export const RevokeCredentialsForm = ({
 }
 
 // wrappercomponent that combines external dependencies and pure component
-export const RevokeCredentials = (props: {
+export const RevokeCredentials = ({
+  validateSubjects,
+  ...props
+}: {
   accounts: Accounts
   onClose?: () => void
   onSuccess?: (dids: string[]) => void
+  validateSubjects?: (subjects: string[]) => Promise<void>
+  submitError?: ReactNode
 }) => {
   const { mutation, emailTemplate, revokeCredentialsTemplateId } =
-    useRevokeCredentialsData()
+    useRevokeCredentialsData(validateSubjects)
 
   return (
     <RevokeCredentialsForm

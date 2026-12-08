@@ -6,13 +6,16 @@ import {
   WrenchScrewdriverIcon,
 } from '@heroicons/react/24/outline'
 import { ActionButton } from '@/common/buttons'
+import { useWorkspaceOpener } from '@/common/useWorkspaceOpener'
 import { useQueueList } from '@/queues/useQueues'
 import { QueueList } from '@/queues/QueueList'
 import { usePermission } from '@/shell/ConfigurationContext'
 import { LiveStatsPanel } from '@/reports/stats/LiveStats'
+import { WorkspacePanel } from '@/workspace/Panel'
 
 export function QueuesPageContent() {
   const canManageQueues = usePermission('canManageQueues')
+  const { isWorkspaceOpen, toggleWorkspacePanel } = useWorkspaceOpener()
 
   useTitle('Queues')
 
@@ -68,6 +71,7 @@ export function QueuesPageContent() {
           hiddenFields={['enabled']}
         />
       </div>
+      <WorkspacePanel open={isWorkspaceOpen} onClose={toggleWorkspacePanel} />
     </div>
   )
 }

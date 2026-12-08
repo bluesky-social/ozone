@@ -1,3 +1,5 @@
+export const DEFAULT_MOD_EVENT_PAGE_SIZE = 25
+
 export const MOD_EVENTS = {
   ACKNOWLEDGE: 'tools.ozone.moderation.defs#modEventAcknowledge',
   ESCALATE: 'tools.ozone.moderation.defs#modEventEscalate',

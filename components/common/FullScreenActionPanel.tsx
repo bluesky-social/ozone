@@ -13,8 +13,9 @@ export function FullScreenActionPanel(props: {
   onClose: () => void
   title?: ReactNode
   children?: ReactNode
+  scrollContent?: boolean
 }) {
-  const { open, onClose, title, children } = props
+  const { open, onClose, title, children, scrollContent } = props
   return (
     <Transition show={open} as={Fragment}>
       {/* The z-30 value is important because the headerbar uses z-10 and label chips with dropdowns use z-20 and we ant to make sure the full screen panels are never below the header bar and label chip dropdowns */}
@@ -66,7 +67,11 @@ export function FullScreenActionPanel(props: {
                     )}
                   </div>
                 )}
-                <div className="mt-2 text-sm text-gray-500 dark:text-gray-50 flex flex-1 flex-col align-center">
+                <div
+                  className={`mt-2 text-sm text-gray-500 dark:text-gray-50 flex flex-1 flex-col align-center ${
+                    scrollContent ? 'min-h-0 overflow-y-auto' : ''
+                  }`}
+                >
                   {children}
                 </div>
               </div>
