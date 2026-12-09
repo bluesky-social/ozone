@@ -13,6 +13,8 @@ export type CompileTemplateInput = {
   totalStrikes: number // after applying this violation
   previousStrikes: number // strikes before
   thresholdCrossed?: number
+  // the account was already suspended and its suspension restarts from now
+  isSuspensionRefresh?: boolean
   nextThreshold?: number
   nextThresholdSuspensionDuration?: string | null
   suspensionDuration?: string | null
@@ -56,6 +58,7 @@ export function compileTakedownEmail(input: CompileTemplateInput): string {
     recordContent,
     totalStrikes,
     thresholdCrossed,
+    isSuspensionRefresh,
     nextThreshold,
     nextThresholdSuspensionDuration,
     suspensionDuration,
@@ -137,7 +140,12 @@ export function compileTakedownEmail(input: CompileTemplateInput): string {
     const needsSuspensionCopy =
       thresholdCrossed && suspensionDuration && suspensionEndDate
     if (needsSuspensionCopy) {
-      out += `${lineBreaks}Because you reached ${thresholdCrossed} strikes, your account has been suspended for ${suspensionDuration}. You will be able to access your account again on ${suspensionEndDate}.`
+      // thresholdCrossed is the tier's threshold, which a refreshed suspension
+      // passed earlier, so the total strikes above give the accurate count
+      const suspensionReason = isSuspensionRefresh
+        ? `Because your account was already suspended, your suspension has been restarted for ${suspensionDuration}.`
+        : `Because you reached ${thresholdCrossed} strikes, your account has been suspended for ${suspensionDuration}.`
+      out += `${lineBreaks}${suspensionReason} You will be able to access your account again on ${suspensionEndDate}.`
     }
 
     // Approaching permanent ban (12–15)
