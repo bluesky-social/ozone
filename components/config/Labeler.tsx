@@ -22,6 +22,7 @@ import {
 } from 'components/labeler/record'
 import { ActionTemplateConfig } from 'components/communication-template/action-template'
 import { LabelGroupsConfig } from './LabelGroups'
+import { ReportClosureSettings } from './ReportClosureSettings'
 
 export function LabelerConfig() {
   const { config, isServiceAccount } = useConfigurationContext()
@@ -45,6 +46,7 @@ export function LabelerConfig() {
 
       <ServerConfig />
       <QueueSetting />
+      <ReportClosureSettings />
       <ActionTemplateConfig />
       <LabelGroupsConfig />
       <CustomActionSettingsEditor />
