@@ -28,7 +28,7 @@ const reportClosureInstructions = [
     '- Set `when.reportTypes` to `"all"` to match any reason, including an unselected reason, or use a nonempty array of exact reason IDs. Omission leaves the rule inactive.',
     '- For takedowns and reversals, use Ozone policy keys in `when.policies`. Any listed policy can match. Omit it to match any policy.',
     '- To match an immediate permanent account takedown, use event type `tools.ozone.moderation.defs#modEventTakedown`, duration `0`, and subject type `com.atproto.admin.defs#repoRef`.',
-    '- The No action checkbox appears checked when the matching rule includes `no-actioned`. Moderators can uncheck it.',
+    '- The No action checkbox appears checked when the matching rule includes `no-actioned`. Moderators can uncheck it. Actions taken from an appeal report resolve and close only that report.',
     '- For a subject takedown, include `actioned: {}` to preselect the current report reason. For a permanent account takedown, the current reason is preselected when an account rule matches. Set `actioned.types` to preselect a different exact reason.',
     '- Put labeler-wide No action exclusions in `global.no-actioned.excludedReportTypes`. Rules can add exclusions in their own `no-actioned.excludedReportTypes`. Preserve the supplied exclusions unless the administrator asks to change them. Appeals require explicit review.',
     '- `global` shares the `actioned` and `no-actioned` fields with each rule. A rule inherits global options for each block it supplies and can override individual fields. Exclusion lists are combined.',

@@ -475,7 +475,53 @@ describe('report label actions', () => {
   })
 })
 
-it('closes other eligible subject reports after a configured takedown reversal', async () => {
+it.each([MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN])(
+  'closes only the current appeal when applying %s to the account',
+  async (eventType) => {
+    mocks.eventType = eventType
+    mocks.applyToAccount = true
+    const appeal = 'tools.ozone.report.defs#reasonAppeal'
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: {
+            event: { $type: eventType },
+            subject: { $type: ACCOUNT_SUBJECT },
+            reportTypes: [appeal],
+          },
+          'no-actioned': {},
+        },
+      ],
+    })
+    const submit = capture(appeal, [
+      appeal,
+      'com.example.moderation.defs#reasonOther',
+    ])
+    expect(mocks.checkbox).toBeUndefined()
+    const input = {
+      subject,
+      createdBy: 'did:plc:moderator',
+      event: { $type: eventType },
+    }
+    await submit(input)
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, {
+      ...input,
+      subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+      reportAction: { ids: [42] },
+    })
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        subject,
+        event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
+      }),
+    )
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  },
+)
+
+it('resolves the current appeal once when a record reversal cascades to the account', async () => {
   mocks.eventType = MOD_EVENTS.REVERSE_TAKEDOWN
   const appeal = 'tools.ozone.report.defs#reasonAppeal'
   mocks.settings = parseReportClosureConfig({
@@ -487,30 +533,35 @@ it('closes other eligible subject reports after a configured takedown reversal',
           subject: { $type: RECORD_SUBJECT },
           reportTypes: [appeal],
         },
-        'no-actioned': { reportTypes: [spam, appeal] },
+        'no-actioned': {},
       },
     ],
   })
   const submit = capture(appeal)
-  expect(mocks.checkbox).toMatchObject({
-    checked: true,
-    disabled: false,
-    includeAllOwned: false,
-  })
-  await submit({
+  expect(mocks.checkbox).toBeUndefined()
+  const input = {
     subject,
     createdBy: 'did:plc:moderator',
     event: { $type: MOD_EVENTS.REVERSE_TAKEDOWN },
+  }
+  await submit(input)
+  const accountReversal = {
+    ...input,
+    subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+  }
+  await submit(accountReversal)
+  expect(mocks.onSubmit).toHaveBeenCalledTimes(3)
+  expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, {
+    ...input,
+    reportAction: { ids: [42] },
   })
-  expect(mocks.onSubmit.mock.invocationCallOrder[1]).toBeLessThan(
-    mocks.closeReports.mock.invocationCallOrder[0],
-  )
-  expect(mocks.closeReports).toHaveBeenCalledOnce()
-  expect(mocks.closeReports).toHaveBeenCalledWith(
+  expect(mocks.onSubmit).toHaveBeenNthCalledWith(
+    2,
     expect.objectContaining({
-      subject: uri,
-      includeAllOwned: false,
-      reportTypes: [spam],
+      subject,
+      event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
     }),
   )
+  expect(mocks.onSubmit).toHaveBeenNthCalledWith(3, accountReversal)
+  expect(mocks.closeReports).not.toHaveBeenCalled()
 })

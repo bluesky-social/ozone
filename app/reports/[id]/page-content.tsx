@@ -68,7 +68,6 @@ import {
 } from '@/subject/ReviewStateMarker'
 import { useRefetchOnlineModerators } from '@/team/useOnlineModerators'
 import {
-  ComAtprotoModerationDefs,
   ComAtprotoRepoStrongRef,
   ToolsOzoneModerationDefs,
   ToolsOzoneModerationEmitEvent,
@@ -125,6 +124,7 @@ import { VideoTimestampProvider } from '@/common/video/TimestampContext'
 import {
   getDefaultReportTypes,
   getHandleFromSubjectView,
+  isAppealReportType,
 } from 'components/reports/utils'
 import { SubjectTagList } from 'components/tags/SubjectTagList'
 import { WorkspacePanel } from 'components/workspace/Panel'
@@ -150,13 +150,6 @@ const REPORT_STATUS_EVENT_TYPES = new Set([
   MOD_EVENTS.REVERSE_TAKEDOWN,
   MOD_EVENTS.RESOLVE_APPEAL,
 ])
-
-function isAppealReport(reportType?: string): boolean {
-  return (
-    reportType === ComAtprotoModerationDefs.REASONAPPEAL ||
-    reportType === 'tools.ozone.report.defs#reasonAppeal'
-  )
-}
 
 function ReportInfoPanel({
   report,
@@ -624,6 +617,7 @@ export function ReportDetailLayout(props: {
     viewers,
     onClickDid,
   } = props
+  const isAppeal = isAppealReportType(report.reportType)
   const subjectOptions = [subject]
 
   const router = useRouter()
@@ -784,8 +778,7 @@ export function ReportDetailLayout(props: {
       event && 'comment' in event && typeof event.comment === 'string'
         ? event.comment
         : undefined
-    const isAppealLabel =
-      isAppealReport(report.reportType) && eventType === MOD_EVENTS.LABEL
+    const isAppealLabel = isAppeal && eventType === MOD_EVENTS.LABEL
     const isFirstAppealLabel = isAppealLabel && !appealLabelActionStarted.current
     if (isAppealLabel) {
       if (appealLabelActionStarted.current) {
@@ -883,7 +876,7 @@ export function ReportDetailLayout(props: {
             messageSubject,
             reportActionStarted: accountReportActionStarted,
             onSubmit,
-            onLinked: isAppealReport(report.reportType)
+            onLinked: isAppeal
               ? () => resolveAppealForReport(finalVals.createdBy, actionComment)
               : undefined,
           })
@@ -915,8 +908,10 @@ export function ReportDetailLayout(props: {
         if (isCascaded && reportActionScope !== 'allOwned') {
           // Send original event without a report action
           await onSubmit(finalVals)
+          // Automatic account follow-ups leave appeal resolution to the primary action.
           if (
-            isAppealReport(report.reportType) &&
+            isAppeal &&
+            applyToAccount &&
             eventType !== MOD_EVENTS.RESOLVE_APPEAL
           ) {
             await resolveAppealForReport(finalVals.createdBy, actionComment)
@@ -951,7 +946,7 @@ export function ReportDetailLayout(props: {
           })
 
           if (
-            isAppealReport(report.reportType) &&
+            isAppeal &&
             eventType !== MOD_EVENTS.RESOLVE_APPEAL
           ) {
             await resolveAppealForReport(finalVals.createdBy, actionComment)
@@ -1084,13 +1079,15 @@ export function ReportDetailLayout(props: {
   ])
 
   const closurePolicy = isLabelEvent ? undefined : selectedPolicyName
-  const closureDefault = findReportClosureDefault(
-    reportClosureSettings.data,
-    modEventType,
-    actionTargets,
-    report.reportType,
-    closurePolicy,
-  )
+  const closureDefault = isAppeal
+    ? undefined
+    : findReportClosureDefault(
+        reportClosureSettings.data,
+        modEventType,
+        actionTargets,
+        report.reportType,
+        closurePolicy,
+      )
   const usePermanentClosureDefault =
     isPermanentAccountTakedown &&
     closureDefault?.when.subject.$type === ACCOUNT_SUBJECT
@@ -1110,6 +1107,7 @@ export function ReportDetailLayout(props: {
     canCloseOwnedContentReport(report.subject.type, modEventType)
   const showReportClosureScope =
     showReportAction &&
+    !isAppeal &&
     (usePermanentClosureDefault ||
       !applyToAccount ||
       showAccountReportClosure ||
@@ -1143,9 +1141,11 @@ export function ReportDetailLayout(props: {
           (chosenReportActionScope === 'allOwned' && !showAllOwned)
         ? initialReportActionScope
         : (chosenReportActionScope ?? initialReportActionScope)
-  const reportActionScope = usePermanentClosureDefault
-    ? permanentReportActionScope
-    : standardReportActionScope
+  const reportActionScope = isAppeal
+    ? 'current'
+    : usePermanentClosureDefault
+      ? permanentReportActionScope
+      : standardReportActionScope
 
   const actionedSubjectTypes =
     closureDefault?.actioned && (closureDefault.actioned.subjectTypes ?? [])
@@ -1204,9 +1204,7 @@ export function ReportDetailLayout(props: {
   const reportClosureHelp = {
     none: 'Applies the action and leaves all reports open.',
     current: messageAccountAction && !showAccountReportClosure
-      ? isAppealReport(report.reportType)
-        ? 'Resolves this appeal and closes this report.'
-        : 'Applies the account action and leaves this message report open.'
+      ? 'Applies the account action and leaves this message report open.'
       : showNoActionCheckbox
         ? 'Links this report to the action.'
         : 'Closes this report and leaves other reports open.',
@@ -1463,12 +1461,12 @@ export function ReportDetailLayout(props: {
             onActionSelect={setSelectedAction}
             subjectStatus={subjectStatus}
             onResolveAppeal={
-              isAppealReport(report.reportType)
+              isAppeal
                 ? (comment) => resolveAppealForReport(config.did, comment)
                 : undefined
             }
             onSendEmail={
-              isAppealReport(report.reportType)
+              isAppeal
                 ? async (emailEvent) => {
                     const did = report.subject.subject.startsWith('did:')
                       ? report.subject.subject
@@ -1653,6 +1651,11 @@ export function ReportDetailLayout(props: {
                 </div>
               )}
 
+              {showReportAction && isAppeal && (
+                <p className="my-3 text-xs text-gray-500 dark:text-gray-400">
+                  Resolves and closes this appeal.
+                </p>
+              )}
               {showReportClosureScope && (
                 <div className="mt-2 mb-3 space-y-2">
                   <Select
@@ -1693,9 +1696,7 @@ export function ReportDetailLayout(props: {
                     )}
                     <option value="current">
                       {messageAccountAction && !showAccountReportClosure
-                        ? isAppealReport(report.reportType)
-                          ? 'Resolve and close this appeal'
-                          : 'Keep this message report open'
+                        ? 'Keep this message report open'
                         : showNoActionCheckbox
                           ? 'Close this report as actioned'
                           : 'Close this report only'}

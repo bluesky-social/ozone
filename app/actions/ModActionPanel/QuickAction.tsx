@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ActionPanel } from '@/common/ActionPanel'
 import { ButtonPrimary, ButtonSecondary } from '@/common/buttons'
 import { Checkbox, FormLabel, Input, Select, Textarea } from '@/common/forms'
@@ -224,21 +224,6 @@ function Form(
     setSubject,
     subjectOptions,
   })
-
-  const [permanentTakedown, setPermanentTakedown] = useState(false)
-  useEffect(() => {
-    // Initial and recommended durations can be set without a change event.
-    if (isTakedownEvent && isSubjectDid && !replaceFormWithEvents) {
-      setPermanentTakedown(durationSelectorRef.current?.value === '0')
-    }
-  }, [
-    actionRecommendation?.suspensionDurationInHours,
-    durationSelectorRef,
-    isSubjectDid,
-    isTakedownEvent,
-    replaceFormWithEvents,
-    subject,
-  ])
 
   let emailTemplateLabel = `Template`
   if (recipientLanguages.languages.length > 1) {
@@ -598,8 +583,19 @@ function Form(
                           {...messageTakedownDurationProps}
                           onChange={(e) => {
                             messageTakedownDurationProps?.onChange(e)
-                            if (isTakedownEvent && isSubjectDid) {
-                              setPermanentTakedown(e.target.value === '0')
+                            if (
+                              e.target.value === '0' &&
+                              isTakedownEvent &&
+                              isSubjectDid
+                            ) {
+                              // When permanent takedown is selected, auto check ack all checkbox
+                              const ackAllCheckbox =
+                                document.querySelector<HTMLInputElement>(
+                                  'input[name="acknowledgeAccountSubjects"]',
+                                )
+                              if (ackAllCheckbox && !ackAllCheckbox.checked) {
+                                ackAllCheckbox.checked = true
+                              }
                             }
                           }}
                           labelText={
@@ -816,8 +812,6 @@ function Form(
 
                   {(isTakedownEvent || isAckEvent) && isSubjectDid && (
                     <Checkbox
-                      key={`${subject}:${modEventType}:${permanentTakedown}`}
-                      defaultChecked={isTakedownEvent && permanentTakedown}
                       value="true"
                       id="acknowledgeAccountSubjects"
                       name="acknowledgeAccountSubjects"
