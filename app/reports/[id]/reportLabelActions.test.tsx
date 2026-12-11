@@ -240,6 +240,42 @@ describe('permanent account takedown report closure', () => {
     )
   })
 
+  it.each([
+    {
+      selectedReason: excludedReason,
+      bulkTypes: [excludedReason],
+    },
+    {
+      selectedReason: 'com.example.moderation.defs#reasonUnadvertised',
+      bulkTypes: undefined,
+    },
+  ])('links the eligible current report regardless of bulk reason $selectedReason', async ({
+    selectedReason,
+    bulkTypes,
+  }) => {
+    mocks.settings = {
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: reportClosureConfig.defaults[0].when,
+          actioned: { types: [selectedReason], subjectTypes: ['record'] },
+        },
+      ],
+    }
+    const submit = capture(otherExcludedReason)
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids: [42],
+        types: bulkTypes,
+        subjectTypes: ['record'],
+      },
+    })
+  })
+
   it('uses the current queue’s types and legacy scope without a matching default', async () => {
     mocks.applyToAccount = true
     mocks.settings = null

@@ -820,7 +820,7 @@ export function ReportDetailLayout(props: {
           usePermanentClosureDefault
         ) {
           if (subj.$type === 'com.atproto.admin.defs#repoRef') {
-            const currentReport =
+            const currentReportId =
               report.status !== 'closed' &&
               report.status !== 'escalated' &&
               (!report.assignment ||
@@ -829,7 +829,7 @@ export function ReportDetailLayout(props: {
                 report.subject.type === 'account' ||
                 actionedSubjectTypes.some((type) => type === report.subject.type)) &&
               getDidFromUri(report.subject.subject) === subj.did
-                ? report
+                ? report.id
                 : undefined
             const reportAction =
               reportActionScope === 'types'
@@ -837,7 +837,7 @@ export function ReportDetailLayout(props: {
                     reportClosureSettings.eligibleActionedReasons,
                     selectedReportTypes,
                     true,
-                    currentReport,
+                    currentReportId,
                     actionedSubjectTypes,
                   )
                 : undefined
@@ -1212,8 +1212,8 @@ export function ReportDetailLayout(props: {
     types: usePermanentClosureDefault
       ? actionedSubjectTypes !== undefined &&
         actionedSubjectTypes.every((type) => type === 'account')
-        ? 'Links eligible reports of the selected types on the account to the takedown.'
-        : 'Links eligible reports of the selected types on the account and the selected types of content to the takedown.'
+        ? 'Links the current report when eligible, plus eligible reports of the selected types on the account.'
+        : 'Links the current report when eligible, plus eligible reports of the selected types on the account and configured content subject types.'
       : applyToAccount
         ? 'Closes this report plus eligible reports of the selected types on this subject and its account.'
         : 'Closes this report plus eligible reports of the selected types on this subject.',

@@ -15,20 +15,18 @@ export function getTakedownReportAction(
   eligibleReasons: readonly string[],
   reasons: readonly string[],
   includeAllOwned: boolean,
-  currentReport?: { id: number; reportType: string },
+  currentReportId?: number,
   subjectTypes?: ToolsOzoneModerationEmitEvent.ReportAction['subjectTypes'],
 ): ToolsOzoneModerationEmitEvent.ReportAction | undefined {
   const types = reasons.filter((reason) => eligibleReasons.includes(reason))
-  if (!types.length) return undefined
+  const ids = currentReportId === undefined ? undefined : [currentReportId]
+  if (!types.length && !ids) return undefined
   return {
-    types,
+    types: types.length ? types : undefined,
     subjectTypes: includeAllOwned
       ? (subjectTypes ?? [...ownedSubjectTypes])
       : undefined,
-    ids:
-      currentReport && types.includes(currentReport.reportType)
-        ? [currentReport.id]
-        : undefined,
+    ids,
   }
 }
 

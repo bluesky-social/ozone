@@ -49,20 +49,13 @@ export function useSaveReportClosureSettings() {
   const queryKey = reportClosureQueryKey(config.did, labelerAgent.did)
 
   return useMutation({
-    mutationFn: async (value: ReportClosureConfig | null) => {
-      if (value === null) {
-        await labelerAgent.tools.ozone.setting.removeOptions({
-          keys: [REPORT_CLOSURE_SETTING_KEY],
-          scope: 'instance',
-        })
-      } else {
-        await labelerAgent.tools.ozone.setting.upsertOption({
-          key: REPORT_CLOSURE_SETTING_KEY,
-          scope: 'instance',
-          managerRole: ToolsOzoneTeamDefs.ROLEADMIN,
-          value,
-        })
-      }
+    mutationFn: async (value: ReportClosureConfig) => {
+      await labelerAgent.tools.ozone.setting.upsertOption({
+        key: REPORT_CLOSURE_SETTING_KEY,
+        scope: 'instance',
+        managerRole: ToolsOzoneTeamDefs.ROLEADMIN,
+        value,
+      })
       return value
     },
     onSuccess: (value) => {

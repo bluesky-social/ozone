@@ -57,7 +57,7 @@ function Editor() {
     draft ??
     JSON.stringify(settings.data ?? DEFAULT_REPORT_CLOSURE_CONFIG, null, 2)
 
-  const saveSettings = (value: ReportClosureConfig | null) =>
+  const saveSettings = (value: ReportClosureConfig) =>
     save.mutate(value, { onSuccess: () => setDraft(undefined) })
 
   const [validationError, setValidationError] = useState('')
@@ -144,23 +144,7 @@ function Editor() {
             Report closure settings updated.
           </p>
         )}
-        <div className="mt-3 flex justify-end gap-2">
-          <ActionButton
-            type="button"
-            appearance="outlined"
-            disabled={
-              settings.isLoading ||
-              save.isLoading ||
-              (settings.data === null && draft === undefined)
-            }
-            onClick={() => {
-              setValidationError('')
-              if (settings.data === null) setDraft(undefined)
-              else saveSettings(null)
-            }}
-          >
-            Restore defaults
-          </ActionButton>
+        <div className="mt-3 flex justify-end">
           <ActionButton
             type="submit"
             appearance="primary"
