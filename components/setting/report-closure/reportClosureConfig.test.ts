@@ -209,6 +209,22 @@ describe('report closure defaults', () => {
     ).toThrow('requires a permanent account takedown')
   })
 
+  it.each([MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN])(
+    'allows subject-only rules for %s',
+    ($type) => {
+      const rule = {
+        ...fallback,
+        when: { ...fallback.when, event: { $type } },
+      }
+      expect(parseReportClosureConfig(config([rule])).defaults).toEqual([rule])
+      expect(() =>
+        parseReportClosureConfig(
+          config([{ ...rule, 'no-actioned': { includeAllOwned: true } }]),
+        ),
+      ).toThrow('requires a permanent account takedown')
+    },
+  )
+
   it('rejects unrestricted emitEvent selectors', () => {
     expect(() =>
       parseReportClosureConfig(

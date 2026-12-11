@@ -95,13 +95,25 @@ export const REPORT_CLOSURE_SCHEMA = {
           {
             when: object(
               {
-                event: object(
-                  {
-                    $type: { const: MOD_EVENTS.TAKEDOWN },
-                    durationInHours: { type: 'integer', minimum: 0 },
-                  },
-                  ['$type'],
-                ),
+                event: {
+                  oneOf: [
+                    object(
+                      {
+                        $type: { const: MOD_EVENTS.TAKEDOWN },
+                        durationInHours: { type: 'integer', minimum: 0 },
+                      },
+                      ['$type'],
+                    ),
+                    object(
+                      {
+                        $type: {
+                          enum: [MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN],
+                        },
+                      },
+                      ['$type'],
+                    ),
+                  ],
+                },
                 subject: object({ $type: { enum: subjectTypes } }, ['$type']),
                 reportTypes: {
                   oneOf: [{ const: 'all' }, { ...reportTypes, minItems: 1 }],
@@ -214,7 +226,9 @@ export function parseReportClosureConfig(value: unknown): ReportClosureConfig {
     if (
       (resolved.actioned?.subjectTypes?.length ||
         resolved['no-actioned']?.includeAllOwned) &&
-      (subject.$type !== ACCOUNT_SUBJECT || event.durationInHours !== 0)
+      (event.$type !== MOD_EVENTS.TAKEDOWN ||
+        subject.$type !== ACCOUNT_SUBJECT ||
+        event.durationInHours !== 0)
     ) {
       throw new Error(
         'Account-wide report closure requires a permanent account takedown.',
@@ -230,7 +244,7 @@ export function parseReportClosureConfig(value: unknown): ReportClosureConfig {
 export function findReportClosureDefault(
   settings: ReportClosureConfig | null | undefined,
   eventType: string,
-  targets: readonly { subjectType: string; durationInHours: number }[],
+  targets: readonly { subjectType: string; durationInHours?: number }[],
   reportType?: string,
   policyName?: string,
 ): ClosureDefault | undefined {
