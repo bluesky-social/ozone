@@ -16,6 +16,7 @@ import {
   type ReportClosureConfig,
 } from '@/setting/report-closure/reportClosureConfig'
 import { getReportClosureReasons } from '@/setting/report-closure/reportClosureReasons'
+import type { ToolsOzoneReportDefs } from '@atproto/api'
 import type { QuickActionProps } from 'app/actions/ModActionPanel/useQuickAction'
 import { ReportDetailLayout } from './page-content'
 
@@ -142,7 +143,11 @@ const event = (cid: string, create: string[], negate: string[]) => ({
   event: { $type: MOD_EVENTS.LABEL, createLabelVals: create, negateLabelVals: negate },
 })
 
-function capture(reportType: string, queueReportTypes?: string[]) {
+function capture(
+  reportType: string,
+  queueReportTypes?: string[],
+  review: Partial<Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment'>> = {},
+) {
   renderToStaticMarkup(createElement(ReportDetailLayout, {
     report: {
       id: 42,
@@ -152,6 +157,7 @@ function capture(reportType: string, queueReportTypes?: string[]) {
       eventId: 100,
       reportedBy: 'did:plc:reporter',
       subject: { type: 'record', subject: uri, status: { subject } },
+      ...review,
     } as any,
     subject: uri,
     setSubject: vi.fn(),
@@ -238,6 +244,44 @@ describe('permanent account takedown report closure', () => {
     expect(mocks.closeReports.mock.calls[0][0].reportTypes).not.toContain(
       otherExcludedReason,
     )
+  })
+
+  it.each([
+    {
+      status: 'escalated',
+      assignment: undefined,
+      ids: [42],
+    },
+    {
+      status: 'assigned',
+      assignment: {
+        did: 'did:plc:othermoderator',
+        assignedAt: '2026-01-01T00:00:00.000Z',
+      },
+      ids: [42],
+    },
+    {
+      status: 'closed',
+      assignment: undefined,
+      ids: undefined,
+    },
+  ])('sends the expected explicit ID for a $status current report', async ({
+    status,
+    assignment,
+    ids,
+  }) => {
+    const submit = capture(excludedReason, undefined, { status, assignment })
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids,
+        types: [excludedReason],
+        subjectTypes: ['account', 'record', 'message', 'conversation'],
+      },
+    })
   })
 
   it.each([

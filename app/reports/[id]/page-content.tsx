@@ -820,11 +820,10 @@ export function ReportDetailLayout(props: {
           usePermanentClosureDefault
         ) {
           if (subj.$type === 'com.atproto.admin.defs#repoRef') {
+            // The API protects active reviews selected by type. The current
+            // report is the moderator's explicit target.
             const currentReportId =
               report.status !== 'closed' &&
-              report.status !== 'escalated' &&
-              (!report.assignment ||
-                report.assignment.did === finalVals.createdBy) &&
               (actionedSubjectTypes === undefined ||
                 report.subject.type === 'account' ||
                 actionedSubjectTypes.some((type) => type === report.subject.type)) &&
