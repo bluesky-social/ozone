@@ -17,6 +17,7 @@ import { ConfirmationModal } from '@/common/modals/confirmation'
 import { useWorkspaceOpener } from '@/common/useWorkspaceOpener'
 import { ConversationSubjectWarning } from '@/dms/ConversationSubjectWarning'
 import { MessageActorMeta } from '@/dms/MessageActorMeta'
+import { validSubjectString } from '@/lib/types'
 import { getDidFromUri, parseAtUri } from '@/lib/util'
 import { AgeAssuranceBadge } from '@/mod-event/AgeAssuranceStateBadge'
 import { ModEventDetailsPopover } from '@/mod-event/DetailsPopover'
@@ -32,8 +33,19 @@ import {
 import { AutomatedBadge } from '@/reports/AutomatedBadge'
 import { ActionDurationSelector } from '@/reports/ModerationForm/ActionDurationSelector'
 import { ActionError } from '@/reports/ModerationForm/ActionError'
+import { CloseOtherReportsCheckbox } from '@/reports/report-closure/CloseOtherReportsCheckbox'
+import {
+  ACCOUNT_SUBJECT,
+  findReportClosureDefault,
+} from '@/setting/report-closure/reportClosureConfig'
+import { useReportClosureSettings } from '@/setting/report-closure/useReportClosureSettings'
 import { ReportTypeMultiselect } from '@/reports/ReportTypeMultiselect'
 import { canTargetAllOwned } from '@/reports/allOwnedScope'
+import {
+  getNoActionReasonsForRule,
+  getOtherReportsClosure,
+  getTakedownReportAction,
+} from '@/reports/report-closure/reportClosureDefaults'
 import { CollectionId, useCreateSubjectFromId } from '@/reports/helpers/subject'
 import {
   canCloseOwnedContentReport,
@@ -94,6 +106,7 @@ import {
 } from 'components/reports/ViewersIndicator'
 import {
   useAssignModerator,
+  useCloseReports,
   useCreateActivity,
   useUnassignModerator,
 } from 'components/reports/hooks'
@@ -617,6 +630,8 @@ export function ReportDetailLayout(props: {
   const labelerAgent = useLabelerAgent()
   const createSubjectFromId = useCreateSubjectFromId()
   const closeReport = useCreateActivity()
+  const closeReports = useCloseReports()
+  const reportClosureSettings = useReportClosureSettings()
   useReportArrowKeyNavigation(report.id)
   useReportAutoAdvance(report.id, report.status)
 
@@ -626,11 +641,20 @@ export function ReportDetailLayout(props: {
   const [chosenReportActionScope, setChosenReportActionScope] = useState<
     'none' | 'current' | 'all' | 'types' | 'allOwned' | null
   >(null)
+  const [permanentReportActionScope, setPermanentReportActionScope] = useState<
+    'none' | 'current' | 'types'
+  >('types')
   const [reportActionTypes, setReportActionTypes] = useState<string[]>(() =>
     report.subject.type === 'message' && report.reportType
       ? [report.reportType]
       : getDefaultReportTypes(report),
   )
+  const [configuredReportActionTypes, setConfiguredReportActionTypes] =
+    useState<{ key: string; types: string[] }>()
+  const [otherReportsOverride, setOtherReportsOverride] = useState<{
+    key: string
+    checked: boolean
+  }>()
   const [selectedAction, setSelectedAction] = useState<ReportActionType>(null)
   const appealLabelActionStarted = useRef(false)
   const accountReportActionStarted = useRef(false)
@@ -777,8 +801,62 @@ export function ReportDetailLayout(props: {
       report.subject.type !== 'account' &&
       subj.$type === 'com.atproto.admin.defs#repoRef'
 
+    const closeOtherReports = async () => {
+      if (
+        !noActionOtherReports ||
+        !otherReportsClosure ||
+        eventType !== modEventType ||
+        validSubjectString(finalVals.subject) !== otherReportsClosure.subject
+      ) {
+        return
+      }
+      try {
+        await closeReports.mutateAsync(otherReportsClosure)
+      } catch (error) {
+        toast.error(
+          `The moderation action was applied. Closing other reports failed. ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+    }
+
     try {
       if (eventType && REPORT_STATUS_EVENT_TYPES.has(eventType as any)) {
+        if (
+          eventType === MOD_EVENTS.TAKEDOWN &&
+          (reportActionScope === 'types' || reportActionScope === 'none') &&
+          usePermanentClosureDefault
+        ) {
+          if (subj.$type === 'com.atproto.admin.defs#repoRef') {
+            const currentReport =
+              report.status !== 'closed' &&
+              report.status !== 'escalated' &&
+              (!report.assignment ||
+                report.assignment.did === finalVals.createdBy) &&
+              (actionedSubjectTypes === undefined ||
+                report.subject.type === 'account' ||
+                actionedSubjectTypes.some((type) => type === report.subject.type)) &&
+              getDidFromUri(report.subject.subject) === subj.did
+                ? report
+                : undefined
+            const reportAction =
+              reportActionScope === 'types'
+                ? getTakedownReportAction(
+                    reportClosureSettings.eligibleActionedReasons,
+                    selectedReportTypes,
+                    true,
+                    currentReport,
+                    actionedSubjectTypes,
+                  )
+                : undefined
+            await onSubmit({ ...finalVals, reportAction })
+            await closeOtherReports()
+            setSelectedAction(null)
+          } else {
+            // Link reports to the account takedown when the content action cascades.
+            await onSubmit(finalVals)
+          }
+          return
+        }
         if (
           applyToAccount &&
           isCascaded &&
@@ -787,7 +865,7 @@ export function ReportDetailLayout(props: {
           const messageSubject =
             report.subject.type === 'message' &&
             reportActionScope === 'types' &&
-            reportActionTypes.length > 0 &&
+            selectedReportTypes.length > 0 &&
             report.status !== 'closed'
               ? (
                   await createSubjectFromId(report.subject.subject, {
@@ -801,7 +879,7 @@ export function ReportDetailLayout(props: {
             report,
             input: finalVals,
             scope: reportActionScope,
-            reportTypes: reportActionTypes,
+            reportTypes: selectedReportTypes,
             messageSubject,
             reportActionStarted: accountReportActionStarted,
             onSubmit,
@@ -809,17 +887,17 @@ export function ReportDetailLayout(props: {
               ? () => resolveAppealForReport(finalVals.createdBy, actionComment)
               : undefined,
           })
+          await closeOtherReports()
           setSelectedAction(null)
           return
         }
-        // The content event must not close the report before the permanent
-        // account takedown can link it and the other owned reports.
         if (
           reportActionScope === 'allOwned' &&
           permanentAccountTakedownFromContent &&
           !isCascaded &&
           eventType === MOD_EVENTS.TAKEDOWN
         ) {
+          // Let the account takedown link reports across the owner’s subjects.
           await onSubmit(finalVals)
           return
         }
@@ -861,9 +939,9 @@ export function ReportDetailLayout(props: {
             reportAction.allOwned = true
           } else if (
             reportActionScope === 'types' &&
-            reportActionTypes.length > 0
+            selectedReportTypes.length > 0
           ) {
-            reportAction.types = reportActionTypes
+            reportAction.types = selectedReportTypes
           }
           await onSubmit({
             ...finalVals,
@@ -887,6 +965,7 @@ export function ReportDetailLayout(props: {
           }
         }
 
+        await closeOtherReports()
         setSelectedAction(null) // Reset after successful submission
       } else {
         await onSubmit(finalVals)
@@ -936,10 +1015,12 @@ export function ReportDetailLayout(props: {
     currentStrikes,
     actionRecommendation,
     willPermanentlyTakedownAccount,
+    isPermanentAccountTakedown,
+    actionTargets,
     severityLevelStrikeCount,
     selectedPolicyName,
     durationSelectorRef,
-    messageTakedownDurationProps,
+    takedownDurationProps,
     submitButton,
     handlePolicySelect,
     handleSeverityLevelSelect,
@@ -979,6 +1060,9 @@ export function ReportDetailLayout(props: {
     appealLabelActionStarted.current = false
     if (selectedAction) accountReportActionStarted.current = false
     setChosenReportActionScope(null)
+    setPermanentReportActionScope('types')
+    setConfiguredReportActionTypes(undefined)
+    setOtherReportsOverride(undefined)
     if (selectedAction === 'label') {
       setModEventType(MOD_EVENTS.LABEL)
       setDefaultReportActionScope('types')
@@ -991,8 +1075,31 @@ export function ReportDetailLayout(props: {
     } else if (report.subject.type === 'message') {
       setModEventType(MOD_EVENTS.ACKNOWLEDGE)
     }
-  }, [selectedAction, report.reportType, report.subject.type, setModEventType])
+  }, [
+    selectedAction,
+    subject,
+    report.reportType,
+    report.subject.type,
+    setModEventType,
+  ])
 
+  const closurePolicy = isLabelEvent ? undefined : selectedPolicyName
+  const closureDefault = findReportClosureDefault(
+    reportClosureSettings.data,
+    modEventType,
+    actionTargets,
+    report.reportType,
+    closurePolicy,
+  )
+  const usePermanentClosureDefault =
+    isPermanentAccountTakedown &&
+    closureDefault?.when.subject.$type === ACCOUNT_SUBJECT
+  const useSubjectTakedownClosureDefault =
+    modEventType === MOD_EVENTS.TAKEDOWN &&
+    !!closureDefault?.actioned &&
+    closureDefault.when.subject.$type !== ACCOUNT_SUBJECT
+  const useConfiguredReportTypes =
+    usePermanentClosureDefault || useSubjectTakedownClosureDefault
   const showReportAction = (REPORT_STATUS_EVENT_TYPES as Set<string>).has(
     modEventType,
   )
@@ -1003,7 +1110,10 @@ export function ReportDetailLayout(props: {
     canCloseOwnedContentReport(report.subject.type, modEventType)
   const showReportClosureScope =
     showReportAction &&
-    (!applyToAccount || showAccountReportClosure || !!messageAccountAction)
+    (usePermanentClosureDefault ||
+      !applyToAccount ||
+      showAccountReportClosure ||
+      !!messageAccountAction)
   const permanentAccountTakedownFromContent =
     selectedAction === 'takedown' &&
     (report.subject.type === 'record' || report.subject.type === 'message') &&
@@ -1015,7 +1125,10 @@ export function ReportDetailLayout(props: {
     modEventType,
   )
 
-  const reportActionScope = messageAccountAction
+  const initialReportActionScope = useSubjectTakedownClosureDefault
+    ? 'types'
+    : defaultReportActionScope
+  const standardReportActionScope = messageAccountAction
     ? chosenReportActionScope === 'allOwned' && showAllOwned
       ? 'allOwned'
       : chosenReportActionScope === 'types' && showAccountReportClosure
@@ -1028,8 +1141,65 @@ export function ReportDetailLayout(props: {
         : (chosenReportActionScope ?? 'types')
       : chosenReportActionScope === 'none' ||
           (chosenReportActionScope === 'allOwned' && !showAllOwned)
-        ? defaultReportActionScope
-        : (chosenReportActionScope ?? defaultReportActionScope)
+        ? initialReportActionScope
+        : (chosenReportActionScope ?? initialReportActionScope)
+  const reportActionScope = usePermanentClosureDefault
+    ? permanentReportActionScope
+    : standardReportActionScope
+
+  const actionedSubjectTypes =
+    closureDefault?.actioned && (closureDefault.actioned.subjectTypes ?? [])
+  const noActionDefault = closureDefault?.['no-actioned']
+  const noActionReasons = getNoActionReasonsForRule(
+    reportClosureSettings.eligibleNoActionReasons,
+    reportClosureSettings.excludedReasons,
+    noActionDefault,
+  )
+  const showNoActionCheckbox = !!noActionDefault
+  const closeAcrossAccount =
+    usePermanentClosureDefault && !!noActionDefault?.includeAllOwned
+  const noActionTarget =
+    usePermanentClosureDefault || isAccountAction
+      ? getDidFromUri(subject)
+      : subject
+  const currentMessageReport =
+    report.subject.type === 'message' && noActionTarget === report.subject.subject
+      ? report
+      : undefined
+  const closureOverrideKey = JSON.stringify([
+    subject,
+    modEventType,
+    noActionTarget,
+    closeAcrossAccount,
+    closurePolicy,
+    closureDefault?.when,
+  ])
+  const selectedReportTypes = useConfiguredReportTypes
+    ? configuredReportActionTypes?.key === closureOverrideKey
+      ? configuredReportActionTypes.types
+      : (closureDefault?.actioned?.types ?? [report.reportType])
+    : reportActionTypes
+  const otherReportsClosure =
+    showNoActionCheckbox &&
+    (reportActionScope === 'current' || reportActionScope === 'types') &&
+    noActionTarget &&
+    (parseAtUri(noActionTarget)?.collection !== CollectionId.Message ||
+      currentMessageReport)
+      ? getOtherReportsClosure(
+          noActionReasons.eligibleReasons,
+          noActionTarget,
+          closeAcrossAccount,
+          reportActionScope === 'types'
+            ? [...selectedReportTypes, report.reportType]
+            : [report.reportType],
+          currentMessageReport,
+          noActionDefault,
+        )
+      : undefined
+  const noActionOtherReports =
+    otherReportsOverride?.key === closureOverrideKey
+      ? otherReportsOverride.checked
+      : !!noActionDefault
 
   const reportClosureHelp = {
     none: 'Applies the action and leaves all reports open.',
@@ -1037,11 +1207,18 @@ export function ReportDetailLayout(props: {
       ? isAppealReport(report.reportType)
         ? 'Resolves this appeal and closes this report.'
         : 'Applies the account action and leaves this message report open.'
-      : 'Closes this report and leaves other reports open.',
+      : showNoActionCheckbox
+        ? 'Links this report to the action.'
+        : 'Closes this report and leaves other reports open.',
     all: 'Closes this report and all eligible reports on this subject.',
-    types: applyToAccount
-      ? 'Closes this report plus eligible reports of the selected types on this subject and its account.'
-      : 'Closes this report plus eligible reports of the selected types on this subject.',
+    types: usePermanentClosureDefault
+      ? actionedSubjectTypes !== undefined &&
+        actionedSubjectTypes.every((type) => type === 'account')
+        ? 'Links eligible reports of the selected types on the account to the takedown.'
+        : 'Links eligible reports of the selected types on the account and the selected types of content to the takedown.'
+      : applyToAccount
+        ? 'Closes this report plus eligible reports of the selected types on this subject and its account.'
+        : 'Closes this report plus eligible reports of the selected types on this subject.',
     allOwned:
       'Closes this report and eligible reports on the account and its subjects.',
   }[reportActionScope]
@@ -1394,14 +1571,14 @@ export function ReportDetailLayout(props: {
                     className="mb-1 mt-2"
                   >
                     <ActionDurationSelector
-                      key={messageTakedownDurationProps && 'message-takedown'}
+                      key={takedownDurationProps && 'takedown'}
                       ref={durationSelectorRef}
                       action={modEventType}
                       required={!isLabelEvent}
                       showPermanent
                       defaultValue={0}
                       labelText={isLabelEvent ? 'Label duration' : ''}
-                      {...messageTakedownDurationProps}
+                      {...takedownDurationProps}
                     />
                   </FormLabel>
                 </div>
@@ -1490,6 +1667,16 @@ export function ReportDetailLayout(props: {
                         | 'all'
                         | 'types'
                         | 'allOwned'
+                      if (usePermanentClosureDefault) {
+                        if (
+                          scope === 'none' ||
+                          scope === 'current' ||
+                          scope === 'types'
+                        ) {
+                          setPermanentReportActionScope(scope)
+                        }
+                        return
+                      }
                       setChosenReportActionScope(scope)
                       if (
                         !applyToAccount &&
@@ -1500,7 +1687,8 @@ export function ReportDetailLayout(props: {
                       }
                     }}
                   >
-                    {applyToAccount && !messageAccountAction && (
+                    {(usePermanentClosureDefault ||
+                      (applyToAccount && !messageAccountAction)) && (
                       <option value="none">Keep all reports open</option>
                     )}
                     <option value="current">
@@ -1508,19 +1696,23 @@ export function ReportDetailLayout(props: {
                         ? isAppealReport(report.reportType)
                           ? 'Resolve and close this appeal'
                           : 'Keep this message report open'
-                        : 'Close this report only'}
+                        : showNoActionCheckbox
+                          ? 'Close this report as actioned'
+                          : 'Close this report only'}
                     </option>
-                    {!applyToAccount && (
+                    {!usePermanentClosureDefault && !applyToAccount && (
                       <option value="all">
                         Close all open reports on subject
                       </option>
                     )}
-                    {(!messageAccountAction || showAccountReportClosure) && (
+                    {(usePermanentClosureDefault ||
+                      !messageAccountAction ||
+                      showAccountReportClosure) && (
                       <option value="types">
                         Close reports of specific types
                       </option>
                     )}
-                    {showAllOwned && (
+                    {!usePermanentClosureDefault && showAllOwned && (
                       <option value="allOwned">
                         Close all reports on the account and owned subjects
                       </option>
@@ -1534,10 +1726,41 @@ export function ReportDetailLayout(props: {
                   </p>
                   {reportActionScope === 'types' && (
                     <ReportTypeMultiselect
-                      value={reportActionTypes}
-                      onChange={setReportActionTypes}
+                      value={selectedReportTypes}
+                      reportTypes={
+                        useConfiguredReportTypes
+                          ? reportClosureSettings.eligibleActionedReasons
+                          : undefined
+                      }
+                      onChange={
+                        useConfiguredReportTypes
+                          ? (types) =>
+                              setConfiguredReportActionTypes({
+                                key: closureOverrideKey,
+                                types,
+                              })
+                          : setReportActionTypes
+                      }
                     />
                   )}
+                </div>
+              )}
+
+              {showNoActionCheckbox && (
+                <div className="my-3">
+                  <CloseOtherReportsCheckbox
+                    includeAllOwned={closeAcrossAccount}
+                    isAccount={noActionTarget.startsWith('did:')}
+                    excludedReasons={noActionReasons.excludedReasons}
+                    checked={noActionOtherReports && !!otherReportsClosure}
+                    disabled={!otherReportsClosure}
+                    onChange={(event) =>
+                      setOtherReportsOverride({
+                        key: closureOverrideKey,
+                        checked: event.target.checked,
+                      })
+                    }
+                  />
                 </div>
               )}
 
