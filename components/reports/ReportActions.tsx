@@ -12,11 +12,7 @@ import { ModeratorBadge } from '@/common/profileStatus/ModeratorBadge'
 import { getDidFromUri } from '@/lib/util'
 import { ReportTypeMultiselect } from '@/reports/ReportTypeMultiselect'
 import { usePermission } from '@/shell/ConfigurationContext'
-import {
-  ComAtprotoModerationDefs,
-  ToolsOzoneModerationDefs,
-  ToolsOzoneReportDefs,
-} from '@atproto/api'
+import { ToolsOzoneModerationDefs, ToolsOzoneReportDefs } from '@atproto/api'
 import {
   ArrowPathIcon,
   ArrowRightIcon,
@@ -41,7 +37,7 @@ import {
   CurrentReportCloseError,
 } from './closeNoActionReports'
 import { useReports } from './useReports'
-import { getDefaultReportTypes } from './utils'
+import { getDefaultReportTypes, isAppealReportType } from './utils'
 
 export type ReportActionType = 'label' | 'takedown' | 'revert-takedown' | null
 
@@ -115,13 +111,15 @@ function TransitionConfirmPanel({
   onDone: () => void
   onResolveAppeal?: (comment?: string) => Promise<void>
 }) {
+  const isAppeal = isAppealReportType(report.reportType)
   const [note, setNote] = useState('')
-  const [scope, setScope] = useState<ReportClosureScope>(() =>
+  const [selectedScope, setScope] = useState<ReportClosureScope>(() =>
     report.queue?.reportTypes?.length &&
     getDefaultReportTypes(report).includes(report.reportType)
       ? 'types'
       : 'current',
   )
+  const scope = isAppeal ? 'current' : selectedScope
   const [reportTypes, setReportTypes] = useState<string[]>(() =>
     getDefaultReportTypes(report),
   )
@@ -195,7 +193,12 @@ function TransitionConfirmPanel({
         value={note}
         onChange={(e) => setNote(e.target.value)}
       />
-      {action === 'no-action' && (
+      {action === 'no-action' && isAppeal && (
+        <p className="text-xs text-gray-600 dark:text-gray-300">
+          Resolves and closes this appeal.
+        </p>
+      )}
+      {action === 'no-action' && !isAppeal && (
         <div className="space-y-2">
           <Select
             aria-label="Report closure scope"
@@ -351,9 +354,7 @@ export function ReportActionsBar({
   const canLabel = usePermission('canLabel')
   const canTakedown = usePermission('canTakedown')
   const canSendEmail = usePermission('canSendEmail')
-  const isAppeal =
-    report.reportType === ComAtprotoModerationDefs.REASONAPPEAL ||
-    report.reportType === 'tools.ozone.report.defs#reasonAppeal'
+  const isAppeal = isAppealReportType(report.reportType)
   const isSubjectTakendown = !!subjectStatus?.takendown
   const emailDid = report.subject.subject.startsWith('did:')
     ? report.subject.subject

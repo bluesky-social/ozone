@@ -106,6 +106,7 @@ function response(body: unknown, status = 200) {
 function confirmNoAction(
   status = 'assigned',
   overrides: Partial<ToolsOzoneReportDefs.ReportView> = {},
+  onResolveAppeal?: () => Promise<void>,
 ) {
   const report: ToolsOzoneReportDefs.ReportView = {
     id: reportId,
@@ -127,10 +128,16 @@ function confirmNoAction(
         currentUserDid="did:plc:moderator"
         selectedAction={null}
         onActionSelect={() => {}}
+        onResolveAppeal={onResolveAppeal}
       />
     </QueryClientProvider>,
   )
-  for (const { label } of scopes) expect(html).toContain(label)
+  if (onResolveAppeal) {
+    expect(html).toContain('Resolves and closes this appeal.')
+    for (const { label } of scopes) expect(html).not.toContain(label)
+  } else {
+    for (const { label } of scopes) expect(html).toContain(label)
+  }
   expect(state.confirm).toBeTypeOf('function')
   return state.confirm!()
 }
@@ -250,6 +257,44 @@ it('closes the current report even when its reason is outside the selected types
     reportId,
     reportTypes: [ComAtprotoModerationDefs.REASONRUDE],
   })
+})
+
+it.each([
+  ComAtprotoModerationDefs.REASONAPPEAL,
+  'tools.ozone.report.defs#reasonAppeal',
+])('resolves and closes only the current appeal for %s', async (reportType) => {
+  state.scope = 'allOwned'
+  const onResolveAppeal = vi.fn(async () => {
+    expect(requests).toHaveLength(0)
+  })
+
+  await confirmNoAction(
+    'assigned',
+    {
+      reportType,
+      queue: {
+        id: 7,
+        name: 'Review',
+        reportTypes: [reportType, 'com.example.moderation.defs#reasonOther'],
+        createdBy: 'did:plc:moderator',
+        createdAt,
+        updatedAt: createdAt,
+        enabled: true,
+        stats: {},
+      },
+    },
+    onResolveAppeal,
+  )
+
+  expect(onResolveAppeal).toHaveBeenCalledOnce()
+  expect(currentClosed).toBe(true)
+  expect(state.error).not.toHaveBeenCalled()
+  expect(requests).toEqual([
+    {
+      method: 'tools.ozone.report.createActivity',
+      body: { reportId, activity: { $type: closeActivity } },
+    },
+  ])
 })
 
 describe.each([0, 1])(

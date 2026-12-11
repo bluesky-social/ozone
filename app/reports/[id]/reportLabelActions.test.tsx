@@ -1,20 +1,78 @@
-import { createElement } from 'react'
+import {
+  Children,
+  createElement,
+  isValidElement,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MOD_EVENTS } from '@/mod-event/constants'
+import { CloseOtherReportsCheckbox } from '@/reports/report-closure/CloseOtherReportsCheckbox'
+import {
+  ACCOUNT_SUBJECT,
+  RECORD_SUBJECT,
+  parseReportClosureConfig,
+  type ReportClosureConfig,
+} from '@/setting/report-closure/reportClosureConfig'
+import { getReportClosureReasons } from '@/setting/report-closure/reportClosureReasons'
+import type { ToolsOzoneReportDefs } from '@atproto/api'
 import type { QuickActionProps } from 'app/actions/ModActionPanel/useQuickAction'
 import { ReportDetailLayout } from './page-content'
 
+const legacySpam = 'com.atproto.moderation.defs#reasonSpam'
+const spam = 'tools.ozone.report.defs#reasonMisleadingSpam'
+const excludedReason = 'com.example.moderation.defs#reasonManualReview'
+const otherExcludedReason = 'com.example.moderation.defs#reasonFollowUp'
+const excludedReportTypes = [excludedReason, otherExcludedReason]
+const reportClosureConfig: ReportClosureConfig = {
+  version: 1,
+  global: { 'no-actioned': { excludedReportTypes } },
+  defaults: [
+    {
+      when: {
+        event: { $type: MOD_EVENTS.TAKEDOWN, durationInHours: 0 },
+        subject: { $type: ACCOUNT_SUBJECT },
+        reportTypes: 'all',
+      },
+      'no-actioned': { includeAllOwned: true },
+    },
+  ],
+}
+
 const mocks = vi.hoisted(() => ({
   onSubmit: vi.fn(),
+  closeReports: vi.fn(),
+  permanentTakedown: false,
+  applyToAccount: false,
+  eventType: '',
+  settings: null as ReportClosureConfig | null,
+  checkbox: undefined as
+    | ComponentProps<typeof CloseOtherReportsCheckbox>
+    | undefined,
   wrappedSubmit: undefined as QuickActionProps['onSubmit'] | undefined,
   getEvent: vi.fn(),
 }))
 
-// Only exercise the report action handler, not the visual components.
+// Capture the checkbox alongside the submit handler without rendering the report previews.
 vi.mock('@/common/video/TimestampContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/common/video/TimestampContext')>()),
-  VideoTimestampProvider: () => null,
+  VideoTimestampProvider: ({ children }: { children: ReactNode }) => {
+    const captureCheckbox = (nodes: ReactNode) => {
+      Children.forEach(nodes, (node) => {
+        if (!isValidElement<{ children?: ReactNode }>(node)) return
+        if (node.type === CloseOtherReportsCheckbox) {
+          mocks.checkbox = node.props as ComponentProps<
+            typeof CloseOtherReportsCheckbox
+          >
+        } else {
+          captureCheckbox(node.props.children)
+        }
+      })
+    }
+    captureCheckbox(children)
+    return null
+  },
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/shell/ConfigurationContext', () => ({
@@ -33,6 +91,18 @@ vi.mock('@/reports/useReports', () => ({
 }))
 vi.mock('components/reports/hooks', () => ({
   useCreateActivity: () => ({ mutateAsync: vi.fn() }),
+  useCloseReports: () => ({ mutateAsync: mocks.closeReports }),
+}))
+vi.mock('@/setting/report-closure/useReportClosureSettings', () => ({
+  useReportClosureSettings: () => ({
+    data: mocks.settings,
+    ...getReportClosureReasons(excludedReportTypes, [
+      legacySpam,
+      spam,
+      excludedReason,
+      otherExcludedReason,
+    ]),
+  }),
 }))
 vi.mock('app/actions/ModActionPanel/useQuickAction', () => ({
   useQuickAction: (props: QuickActionProps) => {
@@ -42,7 +112,25 @@ vi.mock('app/actions/ModActionPanel/useQuickAction', () => ({
       currentLabels: [],
       allLabels: [],
       config: { did: 'did:plc:labeler' },
-      modEventType: MOD_EVENTS.LABEL,
+      modEventType: mocks.eventType,
+      isLabelEvent: mocks.eventType === MOD_EVENTS.LABEL,
+      isPermanentAccountTakedown: mocks.permanentTakedown,
+      applyToAccount: mocks.applyToAccount,
+      isAccountAction: mocks.applyToAccount,
+      actionTargets: [
+        {
+          subjectType: mocks.applyToAccount ? ACCOUNT_SUBJECT : RECORD_SUBJECT,
+          durationInHours:
+            mocks.eventType !== MOD_EVENTS.TAKEDOWN
+              ? undefined
+              : mocks.applyToAccount && !mocks.permanentTakedown
+                ? 24
+                : 0,
+        },
+        ...(mocks.permanentTakedown && !mocks.applyToAccount
+          ? [{ subjectType: ACCOUNT_SUBJECT, durationInHours: 0 }]
+          : []),
+      ],
     }
   },
 }))
@@ -55,15 +143,21 @@ const event = (cid: string, create: string[], negate: string[]) => ({
   event: { $type: MOD_EVENTS.LABEL, createLabelVals: create, negateLabelVals: negate },
 })
 
-function capture(reportType: string) {
+function capture(
+  reportType: string,
+  queueReportTypes?: string[],
+  review: Partial<Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment'>> = {},
+) {
   renderToStaticMarkup(createElement(ReportDetailLayout, {
     report: {
       id: 42,
       status: 'open',
       reportType,
+      queue: queueReportTypes && { reportTypes: queueReportTypes },
       eventId: 100,
       reportedBy: 'did:plc:reporter',
       subject: { type: 'record', subject: uri, status: { subject } },
+      ...review,
     } as any,
     subject: uri,
     setSubject: vi.fn(),
@@ -76,15 +170,369 @@ function capture(reportType: string) {
 
 beforeEach(() => {
   mocks.onSubmit.mockReset().mockResolvedValue(123)
+  mocks.closeReports.mockReset().mockResolvedValue({ closedCount: 0, reportIds: [] })
+  mocks.permanentTakedown = false
+  mocks.applyToAccount = false
+  mocks.eventType = MOD_EVENTS.LABEL
+  mocks.settings = null
+  mocks.checkbox = undefined
   mocks.getEvent.mockReset().mockResolvedValue({ data: { subject: {} } })
 })
 
+describe('permanent account takedown report closure', () => {
+  const accountSubject = {
+    $type: 'com.atproto.admin.defs#repoRef',
+    did: 'did:plc:alice',
+  }
+  const takedown = {
+    createdBy: 'did:plc:moderator',
+    event: { $type: MOD_EVENTS.TAKEDOWN },
+  }
+
+  beforeEach(() => {
+    mocks.eventType = MOD_EVENTS.TAKEDOWN
+    mocks.permanentTakedown = true
+    mocks.settings = reportClosureConfig
+  })
+
+  it('uses the report’s exact reason and waits for the account action', async () => {
+    const reason = legacySpam
+    const submit = capture(reason)
+    expect(mocks.checkbox).toMatchObject({
+      checked: true,
+      includeAllOwned: true,
+    })
+    await submit({ ...takedown, subject })
+    expect(mocks.onSubmit).toHaveBeenCalledWith({ ...takedown, subject })
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+
+    await submit({ ...takedown, subject: accountSubject })
+    expect(mocks.onSubmit).toHaveBeenLastCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids: [42],
+        types: [reason],
+        subjectTypes: ['account', 'record', 'message', 'conversation'],
+      },
+    })
+    expect(mocks.closeReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: accountSubject.did,
+        includeAllOwned: true,
+        excludedReportTypes: [reason, ...excludedReportTypes],
+        reportTypes: expect.arrayContaining([spam]),
+      }),
+    )
+    expect(mocks.closeReports.mock.calls[0][0].reportTypes).not.toContain(reason)
+  })
+
+  it('links the current exact reason even when it is excluded from No action', async () => {
+    const reason = excludedReason
+    const submit = capture(reason)
+    await submit({ ...takedown, subject: accountSubject })
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids: [42],
+        types: [reason],
+        subjectTypes: ['account', 'record', 'message', 'conversation'],
+      },
+    })
+    expect(mocks.closeReports.mock.calls[0][0].reportTypes).not.toContain(reason)
+    expect(mocks.closeReports.mock.calls[0][0].reportTypes).not.toContain(
+      otherExcludedReason,
+    )
+  })
+
+  it.each([
+    {
+      status: 'escalated',
+      assignment: undefined,
+      ids: [42],
+    },
+    {
+      status: 'assigned',
+      assignment: {
+        did: 'did:plc:othermoderator',
+        assignedAt: '2026-01-01T00:00:00.000Z',
+      },
+      ids: [42],
+    },
+    {
+      status: 'closed',
+      assignment: undefined,
+      ids: undefined,
+    },
+  ])('sends the expected explicit ID for a $status current report', async ({
+    status,
+    assignment,
+    ids,
+  }) => {
+    const submit = capture(excludedReason, undefined, { status, assignment })
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids,
+        types: [excludedReason],
+        subjectTypes: ['account', 'record', 'message', 'conversation'],
+      },
+    })
+  })
+
+  it.each([
+    {
+      selectedReason: excludedReason,
+      bulkTypes: [excludedReason],
+    },
+    {
+      selectedReason: 'com.example.moderation.defs#reasonUnadvertised',
+      bulkTypes: undefined,
+    },
+  ])('links the eligible current report regardless of bulk reason $selectedReason', async ({
+    selectedReason,
+    bulkTypes,
+  }) => {
+    mocks.settings = {
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: reportClosureConfig.defaults[0].when,
+          actioned: { types: [selectedReason], subjectTypes: ['record'] },
+        },
+      ],
+    }
+    const submit = capture(otherExcludedReason)
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids: [42],
+        types: bulkTypes,
+        subjectTypes: ['record'],
+      },
+    })
+  })
+
+  it('uses the current queue’s types and legacy scope without a matching default', async () => {
+    mocks.applyToAccount = true
+    mocks.settings = null
+    const queueTypes = [
+      'tools.ozone.report.defs#reasonMisleadingSpam',
+      'tools.ozone.report.defs#reasonMisleadingBot',
+    ]
+    const submit = capture(queueTypes[0], queueTypes)
+    expect(mocks.checkbox).toBeUndefined()
+    await submit({ ...takedown, subject: accountSubject })
+    expect(mocks.onSubmit).toHaveBeenCalledOnce()
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: { ids: [42], types: queueTypes, subjects: [subject] },
+    })
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  })
+
+  it('hides the checkbox for a matching actioned-only rule', async () => {
+    mocks.settings = {
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: reportClosureConfig.defaults[0].when,
+          actioned: { types: [legacySpam] },
+        },
+      ],
+    }
+    const submit = capture(legacySpam)
+    expect(mocks.checkbox).toBeUndefined()
+    await submit({ ...takedown, subject: accountSubject })
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  })
+
+  it('uses the subject scope when a content rule precedes the account rule', async () => {
+    mocks.settings = {
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: {
+            event: { $type: MOD_EVENTS.TAKEDOWN },
+            subject: { $type: RECORD_SUBJECT },
+            reportTypes: 'all',
+          },
+          'no-actioned': { reportTypes: [spam] },
+        },
+        ...reportClosureConfig.defaults,
+      ],
+    }
+    const submit = capture(legacySpam)
+    expect(mocks.checkbox).toMatchObject({
+      checked: true,
+      disabled: false,
+      includeAllOwned: false,
+    })
+    await submit({ ...takedown, subject })
+    await submit({ ...takedown, subject: accountSubject })
+    expect(mocks.closeReports).toHaveBeenCalledOnce()
+    expect(mocks.closeReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: uri,
+        includeAllOwned: false,
+        reportTypes: [spam],
+      }),
+    )
+  })
+})
+
+describe('subject takedown report closure', () => {
+  beforeEach(() => {
+    mocks.eventType = MOD_EVENTS.TAKEDOWN
+  })
+
+  it('actions the current reason and closes other eligible reasons on the record', async () => {
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        ...reportClosureConfig.defaults,
+        {
+          when: {
+            event: { $type: MOD_EVENTS.TAKEDOWN },
+            subject: { $type: RECORD_SUBJECT },
+            reportTypes: 'all',
+          },
+          actioned: {},
+          'no-actioned': {},
+        },
+      ],
+    })
+    const submit = capture(legacySpam, [legacySpam, spam, excludedReason])
+    const takedown = {
+      subject,
+      createdBy: 'did:plc:moderator',
+      event: { $type: MOD_EVENTS.TAKEDOWN },
+    }
+    expect(mocks.checkbox).toMatchObject({
+      checked: true,
+      disabled: false,
+      includeAllOwned: false,
+    })
+    await submit(takedown)
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      reportAction: { ids: [42], types: [legacySpam] },
+    })
+    expect(mocks.closeReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: uri,
+        includeAllOwned: false,
+        reportTypes: [spam],
+        excludedReportTypes: [legacySpam, ...excludedReportTypes],
+      }),
+    )
+  })
+
+  it('hides the checkbox when the configured rule does not match the subject', async () => {
+    mocks.settings = reportClosureConfig
+    const submit = capture(legacySpam)
+    expect(mocks.checkbox).toBeUndefined()
+    await submit({
+      subject,
+      createdBy: 'did:plc:moderator',
+      event: { $type: MOD_EVENTS.TAKEDOWN },
+    })
+    expect(mocks.onSubmit).toHaveBeenCalledOnce()
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  })
+
+  it('closes only eligible account reports for a matching temporary account takedown', async () => {
+    mocks.applyToAccount = true
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: {
+            event: { $type: MOD_EVENTS.TAKEDOWN, durationInHours: 24 },
+            subject: { $type: ACCOUNT_SUBJECT },
+            reportTypes: [legacySpam],
+          },
+          'no-actioned': { reportTypes: [spam, excludedReason] },
+        },
+      ],
+    })
+    const submit = capture(legacySpam)
+    expect(mocks.checkbox).toMatchObject({
+      checked: true,
+      disabled: false,
+      includeAllOwned: false,
+      isAccount: true,
+    })
+    await submit({
+      subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+      createdBy: 'did:plc:moderator',
+      event: { $type: MOD_EVENTS.TAKEDOWN, durationInHours: 24 },
+    })
+    expect(mocks.onSubmit.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.closeReports.mock.invocationCallOrder[0],
+    )
+    expect(mocks.closeReports).toHaveBeenCalledOnce()
+    expect(mocks.closeReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: 'did:plc:alice',
+        includeAllOwned: false,
+        reportTypes: [spam],
+      }),
+    )
+  })
+})
+
 describe('report label actions', () => {
+  it('closes other eligible subject reports after the final label event when configured', async () => {
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: {
+            event: { $type: MOD_EVENTS.LABEL },
+            subject: { $type: RECORD_SUBJECT },
+            reportTypes: [legacySpam],
+          },
+          'no-actioned': { reportTypes: [spam, excludedReason] },
+        },
+      ],
+    })
+    const submit = capture(legacySpam)
+    expect(mocks.checkbox).toMatchObject({
+      checked: true,
+      disabled: false,
+      includeAllOwned: false,
+    })
+    await submit(event('old', [], ['porn']), { supplementalLabelEvent: true })
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+    await submit(event('current', ['sexual'], []))
+    expect(mocks.onSubmit.mock.invocationCallOrder[1]).toBeLessThan(
+      mocks.closeReports.mock.invocationCallOrder[0],
+    )
+    expect(mocks.closeReports).toHaveBeenCalledOnce()
+    expect(mocks.closeReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: uri,
+        includeAllOwned: false,
+        reportTypes: [spam],
+      }),
+    )
+  })
+
   it.each([
     'com.atproto.moderation.defs#reasonSpam',
     'com.atproto.moderation.defs#reasonAppeal',
   ])('only closes the report on the final label event for %s', async (reportType) => {
     const submit = capture(reportType)
+    expect(mocks.checkbox).toBeUndefined()
     const oldCid = event('old', [], ['porn'])
     const currentCid = event('current', ['sexual'], [])
     await submit(oldCid, { supplementalLabelEvent: true })
@@ -103,5 +551,97 @@ describe('report label actions', () => {
     } else {
       expect(mocks.onSubmit).toHaveBeenCalledTimes(2)
     }
+    expect(mocks.closeReports).not.toHaveBeenCalled()
   })
+})
+
+it.each([MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN])(
+  'closes only the current appeal when applying %s to the account',
+  async (eventType) => {
+    mocks.eventType = eventType
+    mocks.applyToAccount = true
+    const appeal = 'tools.ozone.report.defs#reasonAppeal'
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: {
+            event: { $type: eventType },
+            subject: { $type: ACCOUNT_SUBJECT },
+            reportTypes: [appeal],
+          },
+          'no-actioned': {},
+        },
+      ],
+    })
+    const submit = capture(appeal, [
+      appeal,
+      'com.example.moderation.defs#reasonOther',
+    ])
+    expect(mocks.checkbox).toBeUndefined()
+    const input = {
+      subject,
+      createdBy: 'did:plc:moderator',
+      event: { $type: eventType },
+    }
+    await submit(input)
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, {
+      ...input,
+      subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+      reportAction: { ids: [42] },
+    })
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        subject,
+        event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
+      }),
+    )
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  },
+)
+
+it('resolves the current appeal once when a record reversal cascades to the account', async () => {
+  mocks.eventType = MOD_EVENTS.REVERSE_TAKEDOWN
+  const appeal = 'tools.ozone.report.defs#reasonAppeal'
+  mocks.settings = parseReportClosureConfig({
+    ...reportClosureConfig,
+    defaults: [
+      {
+        when: {
+          event: { $type: MOD_EVENTS.REVERSE_TAKEDOWN },
+          subject: { $type: RECORD_SUBJECT },
+          reportTypes: [appeal],
+        },
+        'no-actioned': {},
+      },
+    ],
+  })
+  const submit = capture(appeal)
+  expect(mocks.checkbox).toBeUndefined()
+  const input = {
+    subject,
+    createdBy: 'did:plc:moderator',
+    event: { $type: MOD_EVENTS.REVERSE_TAKEDOWN },
+  }
+  await submit(input)
+  const accountReversal = {
+    ...input,
+    subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+  }
+  await submit(accountReversal)
+  expect(mocks.onSubmit).toHaveBeenCalledTimes(3)
+  expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, {
+    ...input,
+    reportAction: { ids: [42] },
+  })
+  expect(mocks.onSubmit).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({
+      subject,
+      event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
+    }),
+  )
+  expect(mocks.onSubmit).toHaveBeenNthCalledWith(3, accountReversal)
+  expect(mocks.closeReports).not.toHaveBeenCalled()
 })

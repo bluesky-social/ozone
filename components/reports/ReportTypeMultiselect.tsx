@@ -15,14 +15,23 @@ import {
 import { reasonTypeOptions, groupedReasonTypes } from './helpers/getType'
 import { ReasonBadge } from './ReasonBadge'
 
-function useReasonTypeSearch(query: string) {
-  const all = Object.entries(groupedReasonTypes).flatMap(([category, types]) =>
+function useReasonTypeSearch(query: string, reportTypes?: readonly string[]) {
+  const groupedOptions = Object.entries(groupedReasonTypes).flatMap(([category, types]) =>
     types.map((value) => ({
       value,
       label: reasonTypeOptions[value] || value,
       category,
     })),
   )
+  const all = reportTypes
+    ? reportTypes.map((value) =>
+        groupedOptions.find((option) => option.value === value) ?? {
+          value,
+          label: reasonTypeOptions[value] || value,
+          category: 'Other report reasons',
+        },
+      )
+    : groupedOptions
 
   const filtered = all.filter((r) => {
     if (!query) return true
@@ -112,19 +121,21 @@ function OptionList({
 export function ReportTypeMultiselect({
   value,
   onChange,
+  reportTypes,
   limit = 25,
   className,
   'data-cy': dataCy,
 }: {
   value: string[]
   onChange: (values: string[]) => void
+  reportTypes?: readonly string[]
   limit?: number
   className?: string
   'data-cy'?: string
 }) {
   const [query, setQuery] = useState('')
   const [limitWarning, setLimitError] = useState(false)
-  const grouped = useReasonTypeSearch(query)
+  const grouped = useReasonTypeSearch(query, reportTypes)
 
   const handleChange = (vals: string[]) => {
     if (vals.length > limit) {
