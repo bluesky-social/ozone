@@ -11,6 +11,9 @@ import { getReportClosureReasons } from './reportClosureReasons'
 
 const spam = 'tools.ozone.report.defs#reasonMisleadingSpam'
 const other = 'tools.ozone.report.defs#reasonOther'
+const manualReview = 'com.example.moderation.defs#reasonManualReview'
+const followUp = 'com.example.moderation.defs#reasonFollowUp'
+const accountTargets = [{ subjectType: ACCOUNT_SUBJECT, durationInHours: 0 }]
 const fallback = {
   when: {
     event: { $type: MOD_EVENTS.TAKEDOWN },
@@ -27,15 +30,17 @@ const exact = {
   },
   actioned: { subjectTypes: ['account', 'record'] },
 }
-const config = (defaults: unknown[]) => ({
+const config = (defaults: unknown[], global: unknown = {}) => ({
   version: 1,
-  excludedReportTypes: [],
+  global,
   defaults,
 })
 
 describe('report closure defaults', () => {
   it('starts with no configured exclusions and leaves appeals for explicit review', () => {
-    expect(DEFAULT_REPORT_CLOSURE_CONFIG).toEqual(config([]))
+    expect(DEFAULT_REPORT_CLOSURE_CONFIG).toEqual(
+      config([], { 'no-actioned': { excludedReportTypes: [] } }),
+    )
     expect(getReportClosureReasons().excludedReasons).toEqual([
       'tools.ozone.report.defs#reasonAppeal',
       'com.atproto.moderation.defs#reasonAppeal',
@@ -55,8 +60,7 @@ describe('report closure defaults', () => {
       findReportClosureDefault(
         settings,
         MOD_EVENTS.TAKEDOWN,
-        ACCOUNT_SUBJECT,
-        0,
+        accountTargets,
         reason,
       )
 
@@ -64,14 +68,13 @@ describe('report closure defaults', () => {
     expect(find(spam)).toBeUndefined()
   })
 
-  it('prefers exact reason and action matches while preserving API field names', () => {
-    const settings = parseReportClosureConfig(config([fallback, exact]))
+  it('uses the first applicable rule in list order', () => {
+    const settings = parseReportClosureConfig(config([exact, fallback]))
     expect(
       findReportClosureDefault(
         settings,
         MOD_EVENTS.TAKEDOWN,
-        ACCOUNT_SUBJECT,
-        0,
+        accountTargets,
         spam,
       ),
     ).toEqual(exact)
@@ -79,8 +82,7 @@ describe('report closure defaults', () => {
       findReportClosureDefault(
         settings,
         MOD_EVENTS.TAKEDOWN,
-        ACCOUNT_SUBJECT,
-        24,
+        [{ subjectType: ACCOUNT_SUBJECT, durationInHours: 24 }],
         spam,
       ),
     ).toEqual(fallback)
@@ -88,8 +90,7 @@ describe('report closure defaults', () => {
       findReportClosureDefault(
         settings,
         MOD_EVENTS.TAKEDOWN,
-        ACCOUNT_SUBJECT,
-        0,
+        accountTargets,
         other,
       ),
     ).toEqual(fallback)
@@ -97,11 +98,18 @@ describe('report closure defaults', () => {
       findReportClosureDefault(
         settings,
         MOD_EVENTS.TAKEDOWN,
-        RECORD_SUBJECT,
-        0,
+        [{ subjectType: RECORD_SUBJECT, durationInHours: 0 }],
         spam,
       ),
     ).toBeUndefined()
+    expect(
+      findReportClosureDefault(
+        parseReportClosureConfig(config([fallback, exact])),
+        MOD_EVENTS.TAKEDOWN,
+        accountTargets,
+        spam,
+      ),
+    ).toEqual(fallback)
   })
 
   it('matches any configured policy key and combines it with the report reason', () => {
@@ -115,10 +123,16 @@ describe('report closure defaults', () => {
       when: { ...exact.when, policies: ['account-authenticity'] },
     }
     const settings = parseReportClosureConfig(
-      config([fallback, exact, policyDefault, exactPolicyDefault]),
+      config([exactPolicyDefault, policyDefault, exact, fallback]),
     )
     const find = (reason?: string, policy?: string) =>
-      findReportClosureDefault(settings, MOD_EVENTS.TAKEDOWN, ACCOUNT_SUBJECT, 0, reason, policy)
+      findReportClosureDefault(
+        settings,
+        MOD_EVENTS.TAKEDOWN,
+        accountTargets,
+        reason,
+        policy,
+      )
 
     expect(find(undefined, 'Account Authenticity')).toEqual(policyDefault)
     expect(find(undefined, 'Spam')).toEqual(policyDefault)
@@ -126,10 +140,49 @@ describe('report closure defaults', () => {
     expect(find(spam, 'Another policy')).toEqual(exact)
     expect(find(undefined, 'Another policy')).toEqual(fallback)
     expect(find()).toEqual(fallback)
-    expect(() => parseReportClosureConfig(config([policyDefault, {
-      ...policyDefault,
-      when: { ...policyDefault.when, policies: ['spam'] },
-    }]))).toThrow('must be unique')
+  })
+
+  it('evaluates records and their cascaded account takedowns in rule order', () => {
+    const recordDefault = {
+      when: { ...fallback.when, subject: { $type: RECORD_SUBJECT } },
+      'no-actioned': { reportTypes: [other] },
+    }
+    const settings = parseReportClosureConfig(config([recordDefault, exact]))
+    expect(
+      findReportClosureDefault(
+        settings,
+        MOD_EVENTS.TAKEDOWN,
+        [...accountTargets, { subjectType: RECORD_SUBJECT, durationInHours: 0 }],
+        spam,
+      ),
+    ).toEqual(recordDefault)
+  })
+
+  it('inherits global options and adds rule exclusions to the global list', () => {
+    const settings = parseReportClosureConfig(config([
+      {
+        ...exact,
+        'no-actioned': { reportTypes: [spam], excludedReportTypes: [followUp] },
+      },
+    ], {
+      actioned: { types: [spam] },
+      'no-actioned': { reportTypes: [other], excludedReportTypes: [manualReview] },
+    }))
+    expect(
+      findReportClosureDefault(settings, MOD_EVENTS.TAKEDOWN, accountTargets, spam),
+    ).toMatchObject({
+      actioned: { ...exact.actioned, types: [spam] },
+      'no-actioned': {
+        reportTypes: [spam],
+        excludedReportTypes: [manualReview, followUp],
+      },
+    })
+    expect(findReportClosureDefault(
+      parseReportClosureConfig(config([exact], settings.global)),
+      MOD_EVENTS.TAKEDOWN,
+      accountTargets,
+      spam,
+    )?.['no-actioned']).toBeUndefined()
   })
 
   it('rejects invalid selectors and multiple preselected Actioned reasons', () => {
@@ -156,10 +209,7 @@ describe('report closure defaults', () => {
     ).toThrow('requires a permanent account takedown')
   })
 
-  it('rejects overlapping matches and unrestricted emitEvent selectors', () => {
-    expect(() => parseReportClosureConfig(config([exact, exact]))).toThrow(
-      'must be unique',
-    )
+  it('rejects unrestricted emitEvent selectors', () => {
     expect(() =>
       parseReportClosureConfig(
         config([{ ...exact, actioned: { allOwned: true } }]),
@@ -167,21 +217,25 @@ describe('report closure defaults', () => {
     ).toThrow()
   })
 
-  it('loads saved rules with the earlier API names and writes the new keys', () => {
-    const previous = config([
-      {
-        when: exact.when,
-        reportAction: exact.actioned,
-        closeReports: { includeAllOwned: true },
-      },
-    ])
+  it('moves saved exclusions to global and loads the earlier API field names', () => {
+    const previous = {
+      version: 1,
+      excludedReportTypes: [manualReview],
+      defaults: [
+        {
+          when: exact.when,
+          reportAction: exact.actioned,
+          closeReports: { includeAllOwned: true },
+        },
+      ],
+    }
     expect(parseReportClosureConfig(previous)).toEqual(
       config([
         {
           ...exact,
           'no-actioned': { includeAllOwned: true },
         },
-      ]),
+      ], { 'no-actioned': { excludedReportTypes: [manualReview] } }),
     )
     expect(() =>
       parseReportClosureConfig(

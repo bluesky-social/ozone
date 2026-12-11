@@ -19,32 +19,37 @@ const subjectTypes = [
   CONVERSATION_SUBJECT,
 ] as const
 
-type ClosureDefault = {
+export type NoActionOptions = Pick<
+  ToolsOzoneReportCloseReports.InputSchema,
+  'includeAllOwned' | 'reportTypes' | 'excludedReportTypes'
+>
+
+type ClosureOptions = {
+  actioned?: Pick<
+    ToolsOzoneModerationEmitEvent.ReportAction,
+    'types' | 'subjectTypes'
+  >
+  'no-actioned'?: NoActionOptions
+}
+
+type ClosureDefault = ClosureOptions & {
   when: {
     event: { $type: string; durationInHours?: number }
     subject: { $type: (typeof subjectTypes)[number] }
     reportTypes?: 'all' | string[]
     policies?: string[]
   }
-  actioned?: Pick<
-    ToolsOzoneModerationEmitEvent.ReportAction,
-    'types' | 'subjectTypes'
-  >
-  'no-actioned'?: Pick<
-    ToolsOzoneReportCloseReports.InputSchema,
-    'includeAllOwned' | 'reportTypes'
-  >
 }
 
 export type ReportClosureConfig = {
   version: 1
-  excludedReportTypes: readonly string[]
+  global: ClosureOptions
   defaults: ClosureDefault[]
 }
 
 export const DEFAULT_REPORT_CLOSURE_CONFIG: ReportClosureConfig = {
   version: 1,
-  excludedReportTypes: [],
+  global: { 'no-actioned': { excludedReportTypes: [] } },
   defaults: [],
 }
 
@@ -62,13 +67,28 @@ const reportTypes = {
   items: { type: 'string' },
   uniqueItems: true,
 }
+const closureOptions = {
+  actioned: object({
+    types: { ...reportTypes, minItems: 1, maxItems: 1 },
+    subjectTypes: {
+      type: 'array',
+      items: { enum: ['account', 'record', 'message', 'conversation'] },
+      uniqueItems: true,
+    },
+  }),
+  'no-actioned': object({
+    includeAllOwned: { type: 'boolean' },
+    reportTypes: { ...reportTypes, minItems: 1 },
+    excludedReportTypes: reportTypes,
+  }),
+}
 export const REPORT_CLOSURE_SCHEMA = {
   $schema: 'http://json-schema.org/draft-07/schema#',
   title: 'Ozone report closure settings',
   ...object(
     {
       version: { const: 1 },
-      excludedReportTypes: reportTypes,
+      global: object(closureOptions),
       defaults: {
         type: 'array',
         items: object(
@@ -95,26 +115,13 @@ export const REPORT_CLOSURE_SCHEMA = {
               },
               ['event', 'subject'],
             ),
-            actioned: object({
-              types: { ...reportTypes, minItems: 1, maxItems: 1 },
-              subjectTypes: {
-                type: 'array',
-                items: {
-                  enum: ['account', 'record', 'message', 'conversation'],
-                },
-                uniqueItems: true,
-              },
-            }),
-            'no-actioned': object({
-              includeAllOwned: { type: 'boolean' },
-              reportTypes: { ...reportTypes, minItems: 1 },
-            }),
+            ...closureOptions,
           },
           ['when'],
         ),
       },
     },
-    ['version', 'excludedReportTypes', 'defaults'],
+    ['version', 'global', 'defaults'],
   ),
 }
 const ajv = new Ajv({ allErrors: true, jsonPointers: true })
@@ -136,33 +143,77 @@ function normalizeDefault(value: unknown): unknown {
   return rule
 }
 
+function normalizeConfig(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const config: Record<string, unknown> = { ...value }
+  if (
+    !Object.hasOwn(config, 'global') &&
+    Object.hasOwn(config, 'excludedReportTypes')
+  ) {
+    config.global = {
+      'no-actioned': { excludedReportTypes: config.excludedReportTypes },
+    }
+    delete config.excludedReportTypes
+  }
+  if (Array.isArray(config.defaults)) {
+    config.defaults = config.defaults.map(normalizeDefault)
+  }
+  return config
+}
+
+function validateClosureOptions(options: ClosureOptions) {
+  for (const reasons of [
+    options.actioned?.types,
+    options['no-actioned']?.reportTypes,
+    options['no-actioned']?.excludedReportTypes,
+  ]) {
+    if (reasons) parseReportClosureExclusions(reasons)
+  }
+}
+
+function withGlobalOptions(
+  global: ClosureOptions,
+  rule: ClosureDefault,
+): ClosureDefault {
+  const globalNoAction = global['no-actioned']
+  const noAction = rule['no-actioned']
+  const excludedReportTypes = [
+    ...(globalNoAction?.excludedReportTypes ?? []),
+    ...(noAction?.excludedReportTypes ?? []),
+  ]
+  return {
+    ...rule,
+    ...(rule.actioned && { actioned: { ...global.actioned, ...rule.actioned } }),
+    ...(noAction && {
+      'no-actioned': {
+        ...globalNoAction,
+        ...noAction,
+        ...(excludedReportTypes.length > 0 && {
+          excludedReportTypes: Array.from(new Set(excludedReportTypes)),
+        }),
+      },
+    }),
+  }
+}
+
 export function parseReportClosureConfig(value: unknown): ReportClosureConfig {
-  const normalized =
-    value &&
-    typeof value === 'object' &&
-    'defaults' in value &&
-    Array.isArray(value.defaults)
-      ? { ...value, defaults: value.defaults.map(normalizeDefault) }
-      : value
+  const normalized = normalizeConfig(value)
   if (!validate(normalized)) {
     throw new Error(ajv.errorsText(validate.errors))
   }
   const settings = normalized as ReportClosureConfig
-  parseReportClosureExclusions(settings.excludedReportTypes)
-  const seen = new Set<string>()
+  validateClosureOptions(settings.global)
   for (const rule of settings.defaults) {
     const { event, subject, reportTypes, policies } = rule.when
     if (Array.isArray(reportTypes)) parseReportClosureExclusions(reportTypes)
-    if (rule.actioned?.types) parseReportClosureExclusions(rule.actioned.types)
-    if (rule['no-actioned']?.reportTypes) {
-      parseReportClosureExclusions(rule['no-actioned'].reportTypes)
-    }
+    validateClosureOptions(rule)
+    const resolved = withGlobalOptions(settings.global, rule)
     if (policies?.some((policy) => policy !== nameToKey(policy))) {
       throw new Error('Use Ozone policy keys in when.policies.')
     }
     if (
-      (rule.actioned?.subjectTypes?.length ||
-        rule['no-actioned']?.includeAllOwned) &&
+      (resolved.actioned?.subjectTypes?.length ||
+        resolved['no-actioned']?.includeAllOwned) &&
       (subject.$type !== ACCOUNT_SUBJECT || event.durationInHours !== 0)
     ) {
       throw new Error(
@@ -172,23 +223,6 @@ export function parseReportClosureConfig(value: unknown): ReportClosureConfig {
     if (!rule.actioned && !rule['no-actioned']) {
       throw new Error('Each default needs actioned or no-actioned.')
     }
-    if (reportTypes === undefined) continue
-    const reasons = reportTypes === 'all' ? [reportTypes] : reportTypes
-    for (const policy of policies ?? [null]) {
-      for (const reason of reasons) {
-        const key = JSON.stringify([
-          event.$type,
-          event.durationInHours,
-          subject.$type,
-          reason,
-          policy,
-        ])
-        if (seen.has(key)) {
-          throw new Error('Each report closure match must be unique.')
-        }
-        seen.add(key)
-      }
-    }
   }
   return settings
 }
@@ -196,35 +230,26 @@ export function parseReportClosureConfig(value: unknown): ReportClosureConfig {
 export function findReportClosureDefault(
   settings: ReportClosureConfig | null | undefined,
   eventType: string,
-  subjectType: string,
-  durationInHours: number,
+  targets: readonly { subjectType: string; durationInHours: number }[],
   reportType?: string,
   policyName?: string,
 ): ClosureDefault | undefined {
-  let best: ClosureDefault | undefined
-  let bestScore = -1
+  if (!settings) return undefined
   const policyKey = policyName && nameToKey(policyName)
-  for (const rule of settings?.defaults ?? []) {
+  const rule = settings.defaults.find((rule) => {
     const { event, subject, reportTypes, policies } = rule.when
-    if (
-      event.$type !== eventType ||
-      subject.$type !== subjectType ||
-      (event.durationInHours !== undefined &&
-        event.durationInHours !== durationInHours) ||
-      (reportTypes !== 'all' &&
-        (!reportType || !reportTypes?.includes(reportType))) ||
-      (policies && (!policyKey || !policies.includes(policyKey)))
-    ) {
-      continue
-    }
-    const score =
-      (policies ? 4 : 0) +
-      (reportTypes === 'all' ? 0 : 2) +
-      (event.durationInHours === undefined ? 0 : 1)
-    if (score > bestScore) {
-      best = rule
-      bestScore = score
-    }
-  }
-  return best
+    return (
+      event.$type === eventType &&
+      targets.some(
+        (target) =>
+          target.subjectType === subject.$type &&
+          (event.durationInHours === undefined ||
+            event.durationInHours === target.durationInHours),
+      ) &&
+      (reportTypes === 'all' ||
+        (!!reportType && reportTypes?.includes(reportType))) &&
+      (!policies || (!!policyKey && policies.includes(policyKey)))
+    )
+  })
+  return rule ? withGlobalOptions(settings.global, rule) : undefined
 }

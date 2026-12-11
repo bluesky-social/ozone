@@ -31,7 +31,7 @@ export function useReportClosureSettings() {
   })
   const reasons = query.isSuccess
     ? getReportClosureReasons(
-        query.data?.excludedReportTypes,
+        query.data?.global['no-actioned']?.excludedReportTypes,
         config.labeler?.reasonTypes,
       )
     : undefined

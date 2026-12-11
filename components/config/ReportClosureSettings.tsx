@@ -24,12 +24,13 @@ const reportClosureInstructions = [
     'Once those details are clear, return a complete JSON object that follows the schema below.',
   '## Behavior',
   [
-    '- A rule applies when the event, subject, and report reason match, along with any specified duration or policy.',
+    '- Ozone uses the first matching rule in `defaults`. Put specific rules before catch-all rules. A rule matches on event, subject, and report reason, plus any specified duration or policy.',
     '- Set `when.reportTypes` to `"all"` to match any reason, including an unselected reason, or use a nonempty array of exact reason IDs. Omission leaves the rule inactive.',
     '- Use Ozone policy keys in `when.policies`. Any listed policy can match. Omit it to match any policy.',
     '- To match an immediate permanent account takedown, use event type `tools.ozone.moderation.defs#modEventTakedown`, duration `0`, and subject type `com.atproto.admin.defs#repoRef`.',
     '- Include `actioned`, `no-actioned`, or both in each rule. `actioned.types` can preselect one exact reason. The report page otherwise starts with the current report reason for a matched permanent account takedown.',
-    '- `excludedReportTypes` applies only to No action. Preserve the supplied exclusions unless the administrator asks to change them. Appeals require explicit review.',
+    '- Put labeler-wide No action exclusions in `global.no-actioned.excludedReportTypes`. Rules can add exclusions in their own `no-actioned.excludedReportTypes`. Preserve the supplied exclusions unless the administrator asks to change them. Appeals require explicit review.',
+    '- `global` shares the `actioned` and `no-actioned` fields with each rule. A rule inherits global options for each block it supplies and can override individual fields. Exclusion lists are combined.',
     '- Use `no-actioned.reportTypes` to limit No action to a nonempty list of exact reasons. Omitting it targets all other eligible reasons in scope. Quick Action and Workspace need an explicit No action list when no Actioned reason is selected.',
     '- `no-actioned.includeAllOwned: true` and a nonempty `actioned.subjectTypes` list require a permanent account takedown. An owned-subject scope can include reports on the account, records, messages, and conversations across queues.',
   ].join('\n'),
@@ -77,8 +78,9 @@ function Editor() {
         </ActionButton>
       </div>
       <p className="mb-3 text-sm text-gray-600 dark:text-gray-400">
-        Set the closure defaults for this labeler. The{' '}
-        <code>excludedReportTypes</code> list applies to No action closures.
+        Ozone uses the first matching rule in <code>defaults</code>. Put
+        labeler-wide exclusions in{' '}
+        <code>global.no-actioned.excludedReportTypes</code>.
         Use Ozone policy keys in <code>when.policies</code> to match a
         selected policy. In <code>when.reportTypes</code>, enter{' '}
         <code>{'"all"'}</code> or a list of exact report reason IDs. Rules with
