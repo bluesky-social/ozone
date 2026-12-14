@@ -817,15 +817,15 @@ export function ReportDetailLayout(props: {
         if (
           eventType === MOD_EVENTS.TAKEDOWN &&
           (reportActionScope === 'types' || reportActionScope === 'none') &&
-          usePermanentClosureDefault
+          usePermanentActionedDefault
         ) {
           if (subj.$type === 'com.atproto.admin.defs#repoRef') {
-            // The API protects active reviews selected by type. The current
-            // report is the moderator's explicit target.
+            // The account event can link an explicit record ID outside its
+            // bulk subject scope. The API protects other active reviews.
             const currentReportId =
               report.status !== 'closed' &&
-              (actionedSubjectTypes === undefined ||
-                report.subject.type === 'account' ||
+              (report.subject.type === 'account' ||
+                report.subject.type === 'record' ||
                 actionedSubjectTypes.some((type) => type === report.subject.type)) &&
               getDidFromUri(report.subject.subject) === subj.did
                 ? report.id
@@ -1087,15 +1087,19 @@ export function ReportDetailLayout(props: {
         report.reportType,
         closurePolicy,
       )
-  const usePermanentClosureDefault =
+  const actionedDefault = closureDefault?.actioned
+  const noActionDefault = closureDefault?.['no-actioned']
+  const matchesPermanentAccountRule =
     isPermanentAccountTakedown &&
     closureDefault?.when.subject.$type === ACCOUNT_SUBJECT
+  const usePermanentActionedDefault =
+    matchesPermanentAccountRule && !!actionedDefault
   const useSubjectTakedownClosureDefault =
     modEventType === MOD_EVENTS.TAKEDOWN &&
     !!closureDefault?.actioned &&
     closureDefault.when.subject.$type !== ACCOUNT_SUBJECT
   const useConfiguredReportTypes =
-    usePermanentClosureDefault || useSubjectTakedownClosureDefault
+    usePermanentActionedDefault || useSubjectTakedownClosureDefault
   const showReportAction = (REPORT_STATUS_EVENT_TYPES as Set<string>).has(
     modEventType,
   )
@@ -1107,7 +1111,7 @@ export function ReportDetailLayout(props: {
   const showReportClosureScope =
     showReportAction &&
     !isAppeal &&
-    (usePermanentClosureDefault ||
+    (usePermanentActionedDefault ||
       !applyToAccount ||
       showAccountReportClosure ||
       !!messageAccountAction)
@@ -1142,13 +1146,11 @@ export function ReportDetailLayout(props: {
         : (chosenReportActionScope ?? initialReportActionScope)
   const reportActionScope = isAppeal
     ? 'current'
-    : usePermanentClosureDefault
+    : usePermanentActionedDefault
       ? permanentReportActionScope
       : standardReportActionScope
 
-  const actionedSubjectTypes =
-    closureDefault?.actioned && (closureDefault.actioned.subjectTypes ?? [])
-  const noActionDefault = closureDefault?.['no-actioned']
+  const actionedSubjectTypes = actionedDefault?.subjectTypes ?? []
   const noActionReasons = getNoActionReasonsForRule(
     reportClosureSettings.eligibleNoActionReasons,
     reportClosureSettings.excludedReasons,
@@ -1156,9 +1158,9 @@ export function ReportDetailLayout(props: {
   )
   const showNoActionCheckbox = !!noActionDefault
   const closeAcrossAccount =
-    usePermanentClosureDefault && !!noActionDefault?.includeAllOwned
+    matchesPermanentAccountRule && !!noActionDefault?.includeAllOwned
   const noActionTarget =
-    usePermanentClosureDefault || isAccountAction
+    matchesPermanentAccountRule || isAccountAction
       ? getDidFromUri(subject)
       : subject
   const currentMessageReport =
@@ -1176,7 +1178,7 @@ export function ReportDetailLayout(props: {
   const selectedReportTypes = useConfiguredReportTypes
     ? configuredReportActionTypes?.key === closureOverrideKey
       ? configuredReportActionTypes.types
-      : (closureDefault?.actioned?.types ?? [report.reportType])
+      : (actionedDefault?.types ?? [report.reportType])
     : reportActionTypes
   const otherReportsClosure =
     showNoActionCheckbox &&
@@ -1208,9 +1210,8 @@ export function ReportDetailLayout(props: {
         ? 'Links this report to the action.'
         : 'Closes this report and leaves other reports open.',
     all: 'Closes this report and all eligible reports on this subject.',
-    types: usePermanentClosureDefault
-      ? actionedSubjectTypes !== undefined &&
-        actionedSubjectTypes.every((type) => type === 'account')
+    types: usePermanentActionedDefault
+      ? actionedSubjectTypes.every((type) => type === 'account')
         ? 'Links the current report when eligible, plus eligible reports of the selected types on the account.'
         : 'Links the current report when eligible, plus eligible reports of the selected types on the account and configured content subject types.'
       : applyToAccount
@@ -1669,7 +1670,7 @@ export function ReportDetailLayout(props: {
                         | 'all'
                         | 'types'
                         | 'allOwned'
-                      if (usePermanentClosureDefault) {
+                      if (usePermanentActionedDefault) {
                         if (
                           scope === 'none' ||
                           scope === 'current' ||
@@ -1689,7 +1690,7 @@ export function ReportDetailLayout(props: {
                       }
                     }}
                   >
-                    {(usePermanentClosureDefault ||
+                    {(usePermanentActionedDefault ||
                       (applyToAccount && !messageAccountAction)) && (
                       <option value="none">Keep all reports open</option>
                     )}
@@ -1700,19 +1701,19 @@ export function ReportDetailLayout(props: {
                           ? 'Close this report as actioned'
                           : 'Close this report only'}
                     </option>
-                    {!usePermanentClosureDefault && !applyToAccount && (
+                    {!usePermanentActionedDefault && !applyToAccount && (
                       <option value="all">
                         Close all open reports on subject
                       </option>
                     )}
-                    {(usePermanentClosureDefault ||
+                    {(usePermanentActionedDefault ||
                       !messageAccountAction ||
                       showAccountReportClosure) && (
                       <option value="types">
                         Close reports of specific types
                       </option>
                     )}
-                    {!usePermanentClosureDefault && showAllOwned && (
+                    {!usePermanentActionedDefault && showAllOwned && (
                       <option value="allOwned">
                         Close all reports on the account and owned subjects
                       </option>

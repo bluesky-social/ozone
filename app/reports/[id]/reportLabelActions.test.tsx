@@ -35,6 +35,7 @@ const reportClosureConfig: ReportClosureConfig = {
         subject: { $type: ACCOUNT_SUBJECT },
         reportTypes: 'all',
       },
+      actioned: { subjectTypes: ['account', 'record', 'message', 'conversation'] },
       'no-actioned': { includeAllOwned: true },
     },
   ],
@@ -335,6 +336,68 @@ describe('permanent account takedown report closure', () => {
       ...takedown,
       subject: accountSubject,
       reportAction: { ids: [42], types: queueTypes, subjects: [subject] },
+    })
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  })
+
+  it('keeps the actioned queue defaults when only No action is configured', async () => {
+    mocks.applyToAccount = true
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: reportClosureConfig.defaults[0].when,
+          'no-actioned': { includeAllOwned: true },
+        },
+      ],
+    })
+    const queueTypes = [excludedReason, otherExcludedReason]
+    const submit = capture(queueTypes[0], queueTypes)
+    expect(mocks.checkbox).toMatchObject({
+      checked: true,
+      includeAllOwned: true,
+    })
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: { ids: [42], types: queueTypes, subjects: [subject] },
+    })
+    expect(mocks.closeReports).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subject: accountSubject.did,
+        includeAllOwned: true,
+      }),
+    )
+  })
+
+  it.each([
+    { scope: 'implicit account-only', subjectTypes: undefined },
+    { scope: 'explicit account-only', subjectTypes: ['account'] },
+  ])('links the current record with $scope bulk actioning', async ({ subjectTypes }) => {
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        {
+          when: reportClosureConfig.defaults[0].when,
+          actioned: subjectTypes ? { subjectTypes } : {},
+        },
+      ],
+    })
+    const submit = capture(excludedReason)
+    await submit({ ...takedown, subject })
+    expect(mocks.onSubmit).toHaveBeenCalledWith({ ...takedown, subject })
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenLastCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: {
+        ids: [42],
+        types: [excludedReason],
+        subjectTypes: subjectTypes ?? [],
+      },
     })
     expect(mocks.closeReports).not.toHaveBeenCalled()
   })
