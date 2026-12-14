@@ -927,7 +927,9 @@ export function ReportDetailLayout(props: {
           ) {
             reportAction.ids = [report.id]
           }
-          if (reportActionScope === 'all') {
+          if (isAppeal) {
+            reportAction.types = [report.reportType]
+          } else if (reportActionScope === 'all') {
             reportAction.all = true
           } else if (reportActionScope === 'allOwned') {
             reportAction.allOwned = true

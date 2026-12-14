@@ -591,9 +591,12 @@ describe('report label actions', () => {
   })
 
   it.each([
-    'com.atproto.moderation.defs#reasonSpam',
-    'com.atproto.moderation.defs#reasonAppeal',
-  ])('only closes the report on the final label event for %s', async (reportType) => {
+    { reportType: legacySpam, types: undefined },
+    {
+      reportType: 'com.atproto.moderation.defs#reasonAppeal',
+      types: ['com.atproto.moderation.defs#reasonAppeal'],
+    },
+  ])('sends report closure only on the final label event for $reportType', async ({ reportType, types }) => {
     const submit = capture(reportType)
     expect(mocks.checkbox).toBeUndefined()
     const oldCid = event('old', [], ['porn'])
@@ -602,11 +605,11 @@ describe('report label actions', () => {
     expect(mocks.onSubmit).toHaveBeenCalledTimes(1)
     expect(mocks.onSubmit.mock.calls[0][0]).toEqual(oldCid)
     await submit(currentCid)
-    expect(mocks.onSubmit.mock.calls[1][0]).toMatchObject({
+    expect(mocks.onSubmit.mock.calls[1][0]).toEqual({
       ...currentCid,
-      reportAction: { ids: [42] },
+      reportAction: types ? { ids: [42], types } : { ids: [42] },
     })
-    if (reportType.endsWith('reasonAppeal')) {
+    if (types) {
       expect(mocks.onSubmit.mock.calls[2][0]).toMatchObject({
         subject,
         event: { $type: MOD_EVENTS.RESOLVE_APPEAL },
@@ -619,7 +622,7 @@ describe('report label actions', () => {
 })
 
 it.each([MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN])(
-  'closes only the current appeal when applying %s to the account',
+  'targets the current appeal ID and reason when applying %s to the account',
   async (eventType) => {
     mocks.eventType = eventType
     mocks.applyToAccount = true
@@ -633,6 +636,7 @@ it.each([MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN])(
             subject: { $type: ACCOUNT_SUBJECT },
             reportTypes: [appeal],
           },
+          actioned: { types: [spam] },
           'no-actioned': {},
         },
       ],
@@ -651,7 +655,7 @@ it.each([MOD_EVENTS.LABEL, MOD_EVENTS.REVERSE_TAKEDOWN])(
     expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, {
       ...input,
       subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
-      reportAction: { ids: [42] },
+      reportAction: { ids: [42], types: [appeal] },
     })
     expect(mocks.onSubmit).toHaveBeenNthCalledWith(
       2,
@@ -696,7 +700,7 @@ it('resolves the current appeal once when a record reversal cascades to the acco
   expect(mocks.onSubmit).toHaveBeenCalledTimes(3)
   expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, {
     ...input,
-    reportAction: { ids: [42] },
+    reportAction: { ids: [42], types: [appeal] },
   })
   expect(mocks.onSubmit).toHaveBeenNthCalledWith(
     2,
