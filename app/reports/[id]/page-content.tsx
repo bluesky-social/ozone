@@ -1655,7 +1655,7 @@ export function ReportDetailLayout(props: {
 
               {showReportAction && isAppeal && (
                 <p className="my-3 text-xs text-gray-500 dark:text-gray-400">
-                  Resolves and closes this appeal.
+                  Resolves and closes appeals on the subject.
                 </p>
               )}
               {showReportClosureScope && (
