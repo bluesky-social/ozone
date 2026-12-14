@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToolsOzoneReportDefs } from '@atproto/api'
+import { ToolsOzoneReportCloseReports, ToolsOzoneReportDefs } from '@atproto/api'
 import { useLabelerAgent } from '@/shell/ConfigurationContext'
 
 export function useAssignModerator(options?: {
@@ -97,13 +97,7 @@ export function useCloseReports(options?: {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (input: {
-      subject: string
-      reportId?: number
-      reportTypes?: string[]
-      internalNote?: string
-      includeAllOwned?: boolean
-    }) => {
+    mutationFn: async (input: ToolsOzoneReportCloseReports.InputSchema) => {
       const { data } = await labelerAgent.tools.ozone.report.closeReports(input)
       return data
     },

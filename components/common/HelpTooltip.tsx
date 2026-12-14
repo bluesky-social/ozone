@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,9 +13,13 @@ import { InformationCircleIcon } from '@heroicons/react/24/outline'
 export function HelpTooltip({
   label,
   content,
+  maxHeight,
+  width,
 }: {
   label: string
   content: ReactNode
+  maxHeight?: CSSProperties['maxHeight']
+  width?: CSSProperties['width']
 }) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
@@ -131,7 +136,12 @@ export function HelpTooltip({
             onMouseLeave={hide}
             onClick={(event) => event.stopPropagation()}
             className="fixed z-50 max-h-[calc(100dvh-1rem)] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-md border border-gray-200 bg-white p-2.5 text-left text-xs font-normal normal-case leading-normal tracking-normal text-gray-600 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
-            style={{ ...position, visibility: position ? 'visible' : 'hidden' }}
+            style={{
+              ...position,
+              maxHeight,
+              width,
+              visibility: position ? 'visible' : 'hidden',
+            }}
           >
             {content}
           </div>,

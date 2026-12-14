@@ -5,6 +5,7 @@ import type {
 } from '@atproto/api'
 import { MOD_EVENTS } from '@/mod-event/constants'
 import { canTargetAllOwned } from './allOwnedScope'
+import { isAppealReportType } from './utils'
 
 type ReportAction = ToolsOzoneModerationEmitEvent.ReportAction
 
@@ -34,7 +35,10 @@ export function getAccountReportAction({
   reportTypes,
   messageSubject,
 }: {
-  report: Pick<ToolsOzoneReportDefs.ReportView, 'id' | 'subject' | 'status'>
+  report: Pick<
+    ToolsOzoneReportDefs.ReportView,
+    'id' | 'subject' | 'status' | 'reportType'
+  >
   subject: ToolsOzoneModerationEmitEvent.InputSchema['subject']
   eventType: string
   scope: 'none' | 'current' | 'all' | 'types' | 'allOwned'
@@ -114,7 +118,9 @@ export function getAccountReportAction({
       subjects: [recordSubject],
     }
   }
-  return { ids: [report.id] }
+  return isAppealReportType(report.reportType)
+    ? { ids: [report.id], types: [report.reportType] }
+    : { ids: [report.id] }
 }
 
 export async function submitAccountReportAction({

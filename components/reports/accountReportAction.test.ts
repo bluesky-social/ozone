@@ -24,10 +24,11 @@ const recordSubject = {
 const createdAt = '2026-11-13T00:00:00.000Z'
 const report: Pick<
   ToolsOzoneReportDefs.ReportView,
-  'id' | 'subject' | 'status'
+  'id' | 'subject' | 'status' | 'reportType'
 > = {
   id: 123,
   status: 'open',
+  reportType: 'com.atproto.moderation.defs#reasonSpam',
   subject: {
     type: 'record',
     subject: recordSubject.uri,

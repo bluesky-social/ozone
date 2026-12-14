@@ -68,6 +68,12 @@ import {
 } from './subjectQuery'
 import { getMessageAccountAction } from './messageAccountAction'
 import { hasNoActionTag } from '@/subject/NoActionWarning'
+import {
+  ACCOUNT_SUBJECT,
+  CONVERSATION_SUBJECT,
+  MESSAGE_SUBJECT,
+  RECORD_SUBJECT,
+} from '@/setting/report-closure/reportClosureConfig'
 
 export type QuickActionProps = {
   subject: string
@@ -426,11 +432,15 @@ export const useQuickAction = (
   const willPermanentlyTakedownAccount =
     willTakedownAccount && !!actionRecommendation?.isPermanent
 
-  const [selectedMessageDuration, setSelectedMessageDuration] = useState<
+  const [selectedTakedownDuration, setSelectedTakedownDuration] = useState<
     string | null
   >(null)
+  const [contentTakedownDuration, setContentTakedownDuration] = useState('0')
   useEffect(() => {
-    setSelectedMessageDuration(null)
+    setContentTakedownDuration('0')
+  }, [subject, modEventType, applyToAccount])
+  useEffect(() => {
+    setSelectedTakedownDuration(null)
   }, [
     subject,
     modEventType,
@@ -444,13 +454,48 @@ export const useQuickAction = (
     ? actionRecommendation.suspensionDurationInHours
     : null
   const messageDuration =
-    selectedMessageDuration ?? String(recommendedMessageDuration || '')
-  const messageTakedownDurationProps = isMessageAccountTakedown
+    selectedTakedownDuration ?? String(recommendedMessageDuration || '')
+  const accountTakedownDuration = isMessageAccountTakedown
+    ? messageDuration
+    : selectedTakedownDuration ??
+      String(actionRecommendation?.suspensionDurationInHours ?? 0)
+  const isPermanentAccountTakedown =
+    willPermanentlyTakedownAccount ||
+    (isTakedownEvent && isAccountAction && accountTakedownDuration === '0')
+  const actionTargets = [
+    {
+      subjectType: isAccountAction
+        ? ACCOUNT_SUBJECT
+        : isMessageSubject
+          ? MESSAGE_SUBJECT
+          : parseAtUri(subject)?.collection === CollectionId.Convo
+            ? CONVERSATION_SUBJECT
+            : RECORD_SUBJECT,
+      durationInHours: isTakedownEvent
+        ? Number(
+            isAccountAction
+              ? accountTakedownDuration || '-1'
+              : contentTakedownDuration,
+          )
+        : undefined,
+    },
+    ...(willPermanentlyTakedownAccount
+      ? [{ subjectType: ACCOUNT_SUBJECT, durationInHours: 0 }]
+      : []),
+  ]
+  const shouldControlTakedownDuration =
+    isMessageAccountTakedown ||
+    (!!props.report && isTakedownEvent && !isMessageTakedown)
+  const takedownDurationProps = shouldControlTakedownDuration
     ? {
-        value: messageDuration,
-        includeStrikeSuspensionDurations: true,
+        value: isAccountAction
+          ? accountTakedownDuration
+          : contentTakedownDuration,
+        includeStrikeSuspensionDurations: isAccountAction,
         onChange: (event: ChangeEvent<HTMLSelectElement>) =>
-          setSelectedMessageDuration(event.target.value),
+          (isAccountAction
+            ? setSelectedTakedownDuration
+            : setContentTakedownDuration)(event.target.value),
       }
     : undefined
 
@@ -459,7 +504,7 @@ export const useQuickAction = (
   useEffect(() => {
     if (
       isAccountAction &&
-      !isMessageAccountTakedown &&
+      !shouldControlTakedownDuration &&
       durationSelectorRef.current &&
       actionRecommendation?.suspensionDurationInHours !== undefined
     ) {
@@ -469,7 +514,7 @@ export const useQuickAction = (
     }
   }, [
     isAccountAction,
-    isMessageAccountTakedown,
+    shouldControlTakedownDuration,
     actionRecommendation?.suspensionDurationInHours,
   ])
 
@@ -1157,7 +1202,12 @@ export const useQuickAction = (
     isAckEvent,
     moveToNextSubjectRef,
     durationSelectorRef,
-    messageTakedownDurationProps,
+    messageTakedownDurationProps: isMessageAccountTakedown
+      ? takedownDurationProps
+      : undefined,
+    takedownDurationProps,
+    isPermanentAccountTakedown,
+    actionTargets,
     submitButton,
     automatedEmailTemplate,
     communicationTemplates,
