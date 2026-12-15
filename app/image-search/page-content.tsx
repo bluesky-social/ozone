@@ -36,12 +36,14 @@ import { WorkspacePanel } from '@/workspace/Panel'
 import { ToolsOzoneModerationEmitEvent } from '@atproto/api'
 import { ModActionPanelQuick } from 'app/actions/ModActionPanel/QuickAction'
 
-const HASH_RE = /^[0-9a-f]{64}$/i
+const HASH_RE = /^[0-9a-f]+(?:-[0-9a-f]+)*$/i
+const INVALID_INPUT_MESSAGE =
+  'Enter 64 hex characters with optional dashes between groups, or an HTTPS image URL.'
 const PAGE_SIZES = [10, 25, 50, 100]
 
 function isValidUrl(input: string): boolean {
   try {
-    const u = new URL(input.trim())
+    const u = new URL(input)
     return u.protocol === 'https:'
   } catch {
     return false
@@ -124,9 +126,12 @@ export const ImageSearchPageContent = () => {
     setFormError(null)
   }, [text, file])
 
-  const hashValid = HASH_RE.test(text.trim())
-  const urlValid = isValidUrl(text)
-  const inputValid = hashValid || urlValid
+  const trimmedText = text.trim()
+  const hash = HASH_RE.test(trimmedText)
+    ? trimmedText.replace(/-/g, '').toLowerCase()
+    : ''
+  const urlValid = isValidUrl(trimmedText)
+  const inputValid = hash.length === 64 || urlValid
 
   // Write the current inputs to the URL
   const syncUrl = (params: URLSearchParams) => {
@@ -146,16 +151,14 @@ export const ImageSearchPageContent = () => {
       search.mutate({ image: file, options })
       return
     }
-    const trimmed = text.trim()
     const params = new URLSearchParams()
     let input: ImageSearchInput
     if (urlValid) {
-      params.set('url', trimmed)
-      input = { url: trimmed, options }
+      params.set('url', trimmedText)
+      input = { url: trimmedText, options }
     } else {
-      const h = trimmed.toLowerCase()
-      params.set('hash', h)
-      input = { hash: h, options }
+      params.set('hash', hash)
+      input = { hash, options }
     }
     syncUrl(params)
     search.mutate(input)
@@ -178,12 +181,12 @@ export const ImageSearchPageContent = () => {
 
     // Validate: need a hash, an image URL, or a file, and text input must be
     // one of the two recognized forms.
-    if (!text.trim() && !file) {
+    if (!trimmedText && !file) {
       setFormError('Enter a PDQ hash, image URL, or upload an image to search.')
       return
     }
     if (!file && !inputValid) {
-      setFormError(`Enter a 64-character hex PDQ hash or an https image URL.`)
+      setFormError(INVALID_INPUT_MESSAGE)
       return
     }
 
@@ -249,7 +252,7 @@ export const ImageSearchPageContent = () => {
           />
           {text.length > 0 && !inputValid && (
             <p className="text-xs text-red-500 mt-1">
-              Must be a 64-character hex string or an https image URL.
+              {INVALID_INPUT_MESSAGE}
             </p>
           )}
         </FormLabel>
