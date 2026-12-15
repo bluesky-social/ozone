@@ -185,7 +185,7 @@ describe('report closure defaults', () => {
     )?.['no-actioned']).toBeUndefined()
   })
 
-  it('rejects invalid selectors and multiple preselected Actioned reasons', () => {
+  it('rejects invalid selectors and empty or duplicate Actioned reasons', () => {
     for (const reportTypes of [[], '*', ['all']]) {
       expect(() =>
         parseReportClosureConfig(
@@ -196,9 +196,11 @@ describe('report closure defaults', () => {
     expect(() => parseReportClosureConfig(config([
       { ...exact, 'no-actioned': { reportTypes: [] } },
     ]))).toThrow()
-    expect(() => parseReportClosureConfig(config([
-      { ...exact, actioned: { types: [spam, other] } },
-    ]))).toThrow()
+    for (const types of [[], [spam, spam]]) {
+      expect(() =>
+        parseReportClosureConfig(config([{ ...exact, actioned: { types } }])),
+      ).toThrow()
+    }
   })
 
   it('rejects account-wide closure outside a permanent account takedown', () => {

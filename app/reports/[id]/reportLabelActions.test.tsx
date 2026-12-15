@@ -247,6 +247,33 @@ describe('permanent account takedown report closure', () => {
     )
   })
 
+  it('actions all preselected reasons and excludes them from No action', async () => {
+    const [rule] = reportClosureConfig.defaults
+    const actionedTypes = [legacySpam, excludedReason]
+    const subjectTypes = ['account', 'record']
+    mocks.settings = parseReportClosureConfig({
+      ...reportClosureConfig,
+      defaults: [
+        { ...rule, actioned: { subjectTypes, types: actionedTypes } },
+      ],
+    })
+
+    const submit = capture(excludedReason)
+    await submit({ ...takedown, subject: accountSubject })
+
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      subject: accountSubject,
+      reportAction: { ids: [42], types: actionedTypes, subjectTypes },
+    })
+    expect(mocks.closeReports).toHaveBeenCalledWith({
+      subject: accountSubject.did,
+      includeAllOwned: true,
+      reportTypes: [spam],
+      excludedReportTypes: [...actionedTypes, otherExcludedReason],
+    })
+  })
+
   it.each([
     {
       status: 'escalated',

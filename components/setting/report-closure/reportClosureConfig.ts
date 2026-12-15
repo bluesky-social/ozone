@@ -69,7 +69,7 @@ const reportTypes = {
 }
 const closureOptions = {
   actioned: object({
-    types: { ...reportTypes, minItems: 1, maxItems: 1 },
+    types: { ...reportTypes, minItems: 1 },
     subjectTypes: {
       type: 'array',
       items: { enum: ['account', 'record', 'message', 'conversation'] },
