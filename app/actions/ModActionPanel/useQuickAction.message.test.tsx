@@ -204,6 +204,34 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+describe('reporter mute quick actions', () => {
+  it.each(['0', '24'])(
+    'preserves the selected reporter-mute duration (%s)',
+    async (durationInHours) => {
+      mocks.eventType = MOD_EVENTS.MUTE_REPORTER
+      mocks.formValues.durationInHours = durationInHours
+      const action = capture('did:plc:alice')
+      expect(action.shouldShowDurationInHoursField).toBe(true)
+      await action.onFormSubmit({
+        preventDefault() {},
+        currentTarget: { reset() {} },
+      } as unknown as React.FormEvent<HTMLFormElement>)
+      expect(mocks.onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          subject: {
+            $type: 'com.atproto.admin.defs#repoRef',
+            did: 'did:plc:alice',
+          },
+          event: expect.objectContaining({
+            $type: MOD_EVENTS.MUTE_REPORTER,
+            durationInHours: Number(durationInHours),
+          }),
+        }),
+      )
+    },
+  )
+})
+
 it('loads the owning account status for warnings when a record has no embedded account status', () => {
   mocks.accountStatus = { tags: ['no-action'] }
   expect(capture(record).owningAccountHasNoAction).toBe(true)

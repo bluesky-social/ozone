@@ -232,8 +232,8 @@ const ModEventDetails = ({
         <br />
         <br />
         This is only available on repo/DID subjects that are not already muted
-        from reporting. Reporters can only be muted for a limited period of
-        time.
+        from reporting. Choose a duration for a temporary mute, or Permanent to
+        mute reports until explicitly unmuted.
       </p>
     )
   }

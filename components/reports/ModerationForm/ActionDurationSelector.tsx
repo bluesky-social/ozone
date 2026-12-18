@@ -61,7 +61,6 @@ export const ActionDurationSelector = (
   props: {
     labelText?: string
     action?: string
-    // only valid for takedown durations
     showPermanent?: boolean
     includeStrikeSuspensionDurations?: boolean
   } & ComponentProps<typeof Select>,
@@ -76,12 +75,13 @@ export const ActionDurationSelector = (
   } = props
 
   let options: Record<number, { text: string }> = {}
-  if (action === MOD_EVENTS.MUTE) {
+  if (action === MOD_EVENTS.MUTE || action === MOD_EVENTS.MUTE_REPORTER) {
     options = MuteActionDurations
-  } else if (showPermanent) {
-    options = { 0: { text: 'Permanent' }, ...TakedownActionDurations }
   } else {
     options = TakedownActionDurations
+  }
+  if (showPermanent && action !== MOD_EVENTS.MUTE) {
+    options = { 0: { text: 'Permanent' }, ...options }
   }
   if (includeStrikeSuspensionDurations) {
     options = { ...strikeSuspensionDurations, ...options }
