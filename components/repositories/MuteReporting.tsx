@@ -88,7 +88,7 @@ export const MuteReporting = ({
   return (
     <ConfirmationModal
       onConfirm={() => {
-        if (!durationInHours && !isReportingMuted) return
+        if (durationInHours === undefined && !isReportingMuted) return
         toggleReportingMute
           .mutateAsync(
             isReportingMuted
@@ -107,7 +107,10 @@ export const MuteReporting = ({
       isOpen={isOpen}
       setIsOpen={setIsOpen}
       confirmButtonText={confirmButtonText}
-      confirmButtonDisabled={toggleReportingMute.isLoading}
+      confirmButtonDisabled={
+        toggleReportingMute.isLoading ||
+        (!isReportingMuted && durationInHours === undefined)
+      }
       error={
         toggleReportingMute.isError && toggleReportingMute.error?.['message}']
       }
@@ -125,9 +128,10 @@ export const MuteReporting = ({
       {!isReportingMuted && (
         <FormLabel label="" htmlFor="durationInHours" className={`mt-2`}>
           <ActionDurationSelector
-            action={MOD_EVENTS.MUTE}
+            action={MOD_EVENTS.MUTE_REPORTER}
+            showPermanent
             onChange={(e) => setDurationInHours(Number(e.target.value))}
-            value={durationInHours}
+            value={durationInHours ?? ''}
             labelText={'Mute duration'}
           />
         </FormLabel>
