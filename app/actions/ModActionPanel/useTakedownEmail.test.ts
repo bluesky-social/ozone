@@ -82,4 +82,23 @@ describe('automated takedown email copy', () => {
     expect(email).toContain('your account has been suspended for 1 day')
     expect(email).not.toContain('Account-level explanation.')
   })
+
+  // TS-301: a refreshed suspension's tier threshold was passed earlier, so the
+  // email must not claim the user just reached it
+  it('reports the total strikes when an existing suspension is restarted', () => {
+    const email = compileTakedownEmail({
+      ...input,
+      totalStrikes: 7,
+      previousStrikes: 5,
+      thresholdCrossed: 4,
+      isSuspensionRefresh: true,
+      suspensionDuration: '3 days',
+      suspensionEndDate: '1st Jan, 2027',
+    })
+    expect(email).toContain('You now have 7 total strikes.')
+    expect(email).toContain(
+      'Because your account was already suspended, your suspension has been restarted for 3 days. You will be able to access your account again on 1st Jan, 2027.',
+    )
+    expect(email).not.toContain('Because you reached 4 strikes')
+  })
 })

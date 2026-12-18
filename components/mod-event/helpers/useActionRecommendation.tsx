@@ -40,6 +40,8 @@ export type ActionRecommendation = {
   strikeData?: StrikeData
   thresholdCrossed?: number
   nextThreshold?: number
+  // The account is already suspended at this tier and the suspension restarts from now
+  isSuspensionRefresh?: boolean
 }
 
 const getStrikeEvents = async (labelerAgent: Agent, did: string) => {
@@ -177,6 +179,8 @@ export const useActionRecommendation = (
     policyName?: string,
     // when reverting takedowns
     isNegative: boolean = false,
+    // suspendUntil from the owning account's moderation status
+    accountSuspendUntil?: string,
   ): ActionRecommendation | null => {
     const currentStrikes = strikeData?.activeStrikeCount || 0
 
@@ -428,9 +432,19 @@ export const useActionRecommendation = (
         nextThreshold,
       }
     }
+    // New strikes on an account that's still suspended restart its suspension
+    // from now, even when they don't reach a new threshold
+    const isAccountSuspended =
+      !!accountSuspendUntil &&
+      new Date(accountSuspendUntil).getTime() > Date.now()
+    const isSuspensionRefresh =
+      currentStrikes >= matchedThreshold &&
+      isAccountSuspended &&
+      actualStrikesToApply > 0 &&
+      !isPermanent
     const thresholdCrossed =
       matchedThreshold &&
-      (strikeData?.activeStrikeCount || 0) < matchedThreshold
+      (currentStrikes < matchedThreshold || isSuspensionRefresh)
         ? matchedThreshold
         : undefined
     const suspensionDurationInHours = isPermanent ? null : recommendedDuration
@@ -440,6 +454,10 @@ export const useActionRecommendation = (
       message = `${displayStrike} (no strikes added - occurrence threshold not met)`
     } else if (isPermanent) {
       message = `${displayStrike} - Account will be permanently taken down`
+    } else if (isSuspensionRefresh) {
+      message = `${displayStrike} - Account is already suspended; suspension will restart for ${formatDurationInHours(
+        recommendedDuration,
+      )}`
     } else if (thresholdCrossed) {
       message = `${displayStrike} - Account will be suspended for ${formatDurationInHours(
         recommendedDuration,
@@ -458,6 +476,7 @@ export const useActionRecommendation = (
       strikeData,
       thresholdCrossed,
       nextThreshold,
+      isSuspensionRefresh,
     }
   }
 

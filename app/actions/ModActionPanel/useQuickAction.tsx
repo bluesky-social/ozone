@@ -418,6 +418,7 @@ export const useQuickAction = (
             : undefined,
           selectedPolicyName,
           isReverseTakedownEvent, // Pass true for negative strikes
+          (ownerStatus ?? fallbackOwnerStatus)?.suspendUntil,
         )
       : null
 
@@ -1132,6 +1133,7 @@ export const useQuickAction = (
       policyConfig: policy ?? undefined,
       severityLevelConfig: severityLevel,
       thresholdCrossed: actionRecommendation?.thresholdCrossed,
+      isSuspensionRefresh: actionRecommendation?.isSuspensionRefresh,
       nextThreshold: actionRecommendation?.nextThreshold,
       nextThresholdSuspensionDuration,
       // Only when we are applying a policy where strike will be applied on repeat occurrence
