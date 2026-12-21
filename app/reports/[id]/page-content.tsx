@@ -1110,6 +1110,13 @@ export function ReportDetailLayout(props: {
     isSubjectRecord &&
     report.status !== 'closed' &&
     canCloseOwnedContentReport(report.subject.type, modEventType)
+  const showReportClosureScope =
+    showReportAction &&
+    !isAppeal &&
+    (usePermanentActionedDefault ||
+      !applyToAccount ||
+      showAccountReportClosure ||
+      !!messageAccountAction)
   const permanentAccountTakedownFromContent =
     selectedAction === 'takedown' &&
     (report.subject.type === 'record' || report.subject.type === 'message') &&
@@ -1121,22 +1128,11 @@ export function ReportDetailLayout(props: {
     modEventType,
   )
   const showConversationAllOwned =
-    applyToAccount &&
+    showAccountReportClosure &&
     report.subject.type === 'conversation' &&
-    report.status !== 'closed' &&
     showAllOwned
   const showAllOwnedOption =
     showConversationAllOwned || (!usePermanentActionedDefault && showAllOwned)
-  const showReportClosureScope =
-    showReportAction &&
-    !isAppeal &&
-    (usePermanentActionedDefault ||
-      !applyToAccount ||
-      showAccountReportClosure ||
-      showConversationAllOwned ||
-      !!messageAccountAction)
-  const showStandardClosureOptions =
-    !showConversationAllOwned || usePermanentActionedDefault
 
   const initialReportActionScope = useSubjectTakedownClosureDefault
     ? 'types'
@@ -1158,13 +1154,10 @@ export function ReportDetailLayout(props: {
         : (chosenReportActionScope ?? initialReportActionScope)
   const reportActionScope = isAppeal
     ? 'current'
-    : showConversationAllOwned && chosenReportActionScope === 'allOwned'
-      ? 'allOwned'
-      : usePermanentActionedDefault
-        ? permanentReportActionScope
-        : showConversationAllOwned
-          ? 'none'
-          : standardReportActionScope
+    : usePermanentActionedDefault &&
+        !(showConversationAllOwned && chosenReportActionScope === 'allOwned')
+      ? permanentReportActionScope
+      : standardReportActionScope
 
   const actionedSubjectTypes = actionedDefault?.subjectTypes ?? []
   const noActionReasons = getNoActionReasonsForRule(
@@ -1711,28 +1704,25 @@ export function ReportDetailLayout(props: {
                       (applyToAccount && !messageAccountAction)) && (
                       <option value="none">Keep all reports open</option>
                     )}
-                    {showStandardClosureOptions && (
-                      <option value="current">
-                        {messageAccountAction && !showAccountReportClosure
-                          ? 'Keep this message report open'
-                          : showNoActionCheckbox
-                            ? 'Close this report as actioned'
-                            : 'Close this report only'}
-                      </option>
-                    )}
+                    <option value="current">
+                      {messageAccountAction && !showAccountReportClosure
+                        ? 'Keep this message report open'
+                        : showNoActionCheckbox
+                          ? 'Close this report as actioned'
+                          : 'Close this report only'}
+                    </option>
                     {!usePermanentActionedDefault && !applyToAccount && (
                       <option value="all">
                         Close all open reports on subject
                       </option>
                     )}
-                    {showStandardClosureOptions &&
-                      (usePermanentActionedDefault ||
-                        !messageAccountAction ||
-                        showAccountReportClosure) && (
-                        <option value="types">
-                          Close reports of specific types
-                        </option>
-                      )}
+                    {(usePermanentActionedDefault ||
+                      !messageAccountAction ||
+                      showAccountReportClosure) && (
+                      <option value="types">
+                        Close reports of specific types
+                      </option>
+                    )}
                     {showAllOwnedOption && (
                       <option value="allOwned">
                         Close all reports on the account and owned subjects

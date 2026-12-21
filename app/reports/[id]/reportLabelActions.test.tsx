@@ -206,14 +206,20 @@ describe('conversation report closure with an account takedown', () => {
     mocks.eventType = MOD_EVENTS.TAKEDOWN
   })
 
-  it('offers account-wide closure as an opt-in and leaves reports open by default', async () => {
+  it('offers the standard account closure scopes and links the default selection', async () => {
     mocks.applyToAccount = true
-    const submit = capture(spam, undefined, { subject: conversation })
+    const submit = capture(spam, [spam], { subject: conversation })
     expect(mocks.reportClosureMarkup).toContain(
-      '<option value="allOwned">Close all reports on the account and owned subjects</option>',
+      '<option value="none">Keep all reports open</option>',
     )
     expect(mocks.reportClosureMarkup).toContain(
-      '<option value="none" selected="">Keep all reports open</option>',
+      '<option value="current">Close this report only</option>',
+    )
+    expect(mocks.reportClosureMarkup).toContain(
+      '<option value="types" selected="">Close reports of specific types</option>',
+    )
+    expect(mocks.reportClosureMarkup).toContain(
+      '<option value="allOwned">Close all reports on the account and owned subjects</option>',
     )
 
     const input = {
@@ -223,7 +229,20 @@ describe('conversation report closure with an account takedown', () => {
     }
     await submit(input)
     expect(mocks.onSubmit).toHaveBeenCalledOnce()
-    expect(mocks.onSubmit).toHaveBeenCalledWith(input)
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...input,
+      reportAction: {
+        ids: [42],
+        types: [spam],
+        subjects: [
+          {
+            $type: 'chat.bsky.convo.defs#convoRef',
+            did: 'did:plc:alice',
+            convoId: 'example',
+          },
+        ],
+      },
+    })
     expect(mocks.closeReports).not.toHaveBeenCalled()
   })
 
@@ -236,8 +255,11 @@ describe('conversation report closure with an account takedown', () => {
     expect(mocks.reportClosureMarkup).toContain('<option value="types" selected="">')
   })
 
-  it('omits account-wide closure when the action targets the conversation', () => {
+  it('offers subject-wide closure when the action targets the conversation', () => {
     capture(spam, undefined, { subject: conversation })
+    expect(mocks.reportClosureMarkup).toContain(
+      '<option value="all">Close all open reports on subject</option>',
+    )
     expect(mocks.reportClosureMarkup).not.toContain('<option value="allOwned">')
   })
 })
