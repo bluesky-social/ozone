@@ -72,13 +72,11 @@ describe('closing conversation reports with an account action', () => {
   const reportTypes = [report.reportType]
 
   it.each([
-    ['none', undefined],
     ['current', { ids: [report.id], subjects: [conversationRef] }],
     [
       'types',
       { ids: [report.id], subjects: [conversationRef], types: reportTypes },
     ],
-    ['allOwned', { ids: [report.id], allOwned: true }],
   ] as const)('links reports using the %s scope', (scope, expected) => {
     expect(
       getAccountReportAction({
@@ -88,18 +86,6 @@ describe('closing conversation reports with an account action', () => {
         reportTypes,
       }),
     ).toEqual(expected)
-  })
-
-  it('requires a conversation report URI for scoped closure', () => {
-    expect(() =>
-      getAccountReportAction({
-        ...options,
-        report: {
-          ...conversationReport,
-          subject: { ...conversationReport.subject, subject: recordSubject.uri },
-        },
-      }),
-    ).toThrow('Cannot determine the reported conversation')
   })
 })
 

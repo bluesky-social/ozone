@@ -3,7 +3,6 @@ import {
   createElement,
   isValidElement,
   type ComponentProps,
-  type ReactElement,
   type ReactNode,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -43,6 +42,11 @@ const reportClosureConfig: ReportClosureConfig = {
   ],
 }
 
+type ClosureSelectProps = Pick<
+  ComponentProps<'select'>,
+  'aria-label' | 'children' | 'value'
+>
+
 const mocks = vi.hoisted(() => ({
   onSubmit: vi.fn(),
   closeReports: vi.fn(),
@@ -50,7 +54,7 @@ const mocks = vi.hoisted(() => ({
   applyToAccount: false,
   eventType: '',
   settings: null as ReportClosureConfig | null,
-  reportClosureMarkup: '',
+  reportClosure: undefined as ClosureSelectProps | undefined,
   checkbox: undefined as
     | ComponentProps<typeof CloseOtherReportsCheckbox>
     | undefined,
@@ -58,18 +62,13 @@ const mocks = vi.hoisted(() => ({
   getEvent: vi.fn(),
 }))
 
-// Render the closure select and capture the checkbox without rendering the report previews.
+// Capture the closure controls without rendering the report previews.
 vi.mock('@/common/video/TimestampContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/common/video/TimestampContext')>()),
   VideoTimestampProvider: ({ children }: { children: ReactNode }) => {
-    let closureSelect: ReactElement | null = null
     const captureClosureControls = (nodes: ReactNode) => {
       Children.forEach(nodes, (node) => {
-        if (
-          !isValidElement<{ children?: ReactNode; 'aria-label'?: string }>(node)
-        ) {
-          return
-        }
+        if (!isValidElement<ClosureSelectProps>(node)) return
         if (node.type === CloseOtherReportsCheckbox) {
           mocks.checkbox = node.props as ComponentProps<
             typeof CloseOtherReportsCheckbox
@@ -78,14 +77,14 @@ vi.mock('@/common/video/TimestampContext', async (importOriginal) => ({
           node.type === Select &&
           node.props['aria-label'] === 'Report closure'
         ) {
-          closureSelect = node
+          mocks.reportClosure = node.props
         } else {
           captureClosureControls(node.props.children)
         }
       })
     }
     captureClosureControls(children)
-    return closureSelect
+    return null
   },
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -164,7 +163,8 @@ function capture(
     Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment' | 'subject'>
   > = {},
 ) {
-  mocks.reportClosureMarkup = renderToStaticMarkup(createElement(ReportDetailLayout, {
+  mocks.reportClosure = undefined
+  renderToStaticMarkup(createElement(ReportDetailLayout, {
     report: {
       id: 42,
       status: 'open',
@@ -191,7 +191,6 @@ beforeEach(() => {
   mocks.applyToAccount = false
   mocks.eventType = MOD_EVENTS.LABEL
   mocks.settings = null
-  mocks.reportClosureMarkup = ''
   mocks.checkbox = undefined
   mocks.getEvent.mockReset().mockResolvedValue({ data: { subject: {} } })
 })
@@ -201,6 +200,15 @@ describe('conversation report closure with an account takedown', () => {
     type: 'conversation',
     subject: 'at://did:plc:alice/chat.bsky.convo/example',
   }
+  const takedown = {
+    subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+    createdBy: 'did:plc:moderator',
+    event: { $type: MOD_EVENTS.TAKEDOWN },
+  }
+  const scopes = () =>
+    Children.map(mocks.reportClosure?.children, (option) =>
+      isValidElement<{ value: string }>(option) ? option.props.value : null,
+    )
 
   beforeEach(() => {
     mocks.eventType = MOD_EVENTS.TAKEDOWN
@@ -209,58 +217,57 @@ describe('conversation report closure with an account takedown', () => {
   it('offers the standard account closure scopes and links the default selection', async () => {
     mocks.applyToAccount = true
     const submit = capture(spam, [spam], { subject: conversation })
-    expect(mocks.reportClosureMarkup).toContain(
-      '<option value="none">Keep all reports open</option>',
-    )
-    expect(mocks.reportClosureMarkup).toContain(
-      '<option value="current">Close this report only</option>',
-    )
-    expect(mocks.reportClosureMarkup).toContain(
-      '<option value="types" selected="">Close reports of specific types</option>',
-    )
-    expect(mocks.reportClosureMarkup).toContain(
-      '<option value="allOwned">Close all reports on the account and owned subjects</option>',
-    )
-
-    const input = {
-      subject: { $type: 'com.atproto.admin.defs#repoRef', did: 'did:plc:alice' },
-      createdBy: 'did:plc:moderator',
-      event: { $type: MOD_EVENTS.TAKEDOWN },
-    }
-    await submit(input)
-    expect(mocks.onSubmit).toHaveBeenCalledOnce()
+    expect(scopes()).toEqual(['none', 'current', 'types', 'allOwned'])
+    expect(mocks.reportClosure?.value).toBe('types')
+    await submit(takedown)
     expect(mocks.onSubmit).toHaveBeenCalledWith({
-      ...input,
-      reportAction: {
-        ids: [42],
-        types: [spam],
-        subjects: [
-          {
-            $type: 'chat.bsky.convo.defs#convoRef',
-            did: 'did:plc:alice',
-            convoId: 'example',
-          },
-        ],
-      },
+      ...takedown,
+      reportAction: expect.objectContaining({ ids: [42], types: [spam] }),
     })
-    expect(mocks.closeReports).not.toHaveBeenCalled()
   })
 
-  it('offers account-wide closure alongside the configured permanent takedown default', () => {
+  it('uses configured subject types by default and offers account-wide closure', async () => {
     mocks.applyToAccount = true
     mocks.permanentTakedown = true
     mocks.settings = reportClosureConfig
-    capture(spam, undefined, { subject: conversation })
-    expect(mocks.reportClosureMarkup).toContain('<option value="allOwned">')
-    expect(mocks.reportClosureMarkup).toContain('<option value="types" selected="">')
+    const submit = capture(spam, undefined, { subject: conversation })
+    expect(scopes()).toContain('allOwned')
+    await submit(takedown)
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      reportAction: {
+        ids: [42],
+        types: [spam],
+        subjectTypes: ['account', 'record', 'message', 'conversation'],
+      },
+    })
   })
 
   it('offers subject-wide closure when the action targets the conversation', () => {
     capture(spam, undefined, { subject: conversation })
-    expect(mocks.reportClosureMarkup).toContain(
-      '<option value="all">Close all open reports on subject</option>',
+    expect(scopes()).toEqual(['current', 'all', 'types'])
+  })
+
+  it('resolves conversation appeals on the conversation', async () => {
+    mocks.applyToAccount = true
+    const convo = { did: 'did:plc:alice', convoId: 'example' }
+    mocks.getEvent.mockResolvedValue({
+      data: {
+        subject: { $type: 'tools.ozone.moderation.defs#convoView', ...convo },
+      },
+    })
+    const submit = capture('tools.ozone.report.defs#reasonAppeal', undefined, {
+      subject: conversation,
+    })
+    await submit(takedown)
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, takedown)
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        subject: { $type: 'chat.bsky.convo.defs#convoRef', ...convo },
+        event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
+      }),
     )
-    expect(mocks.reportClosureMarkup).not.toContain('<option value="allOwned">')
   })
 })
 
