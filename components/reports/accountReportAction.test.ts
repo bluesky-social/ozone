@@ -56,36 +56,21 @@ const options = {
   scope: 'current' as const,
 }
 
-describe('closing conversation reports with an account action', () => {
-  const conversationReport = {
-    ...report,
-    subject: {
-      type: 'conversation',
-      subject: `at://${did}/chat.bsky.convo/example`,
+it('links only the current conversation report when that scope is selected', () => {
+  const action = getAccountReportAction({
+    ...options,
+    report: {
+      ...report,
+      subject: {
+        type: 'conversation',
+        subject: `at://${did}/chat.bsky.convo/example`,
+      },
     },
-  }
-  const conversationRef = {
-    $type: 'chat.bsky.convo.defs#convoRef',
-    did,
-    convoId: 'example',
-  }
-  const reportTypes = [report.reportType]
-
-  it.each([
-    ['current', { ids: [report.id], subjects: [conversationRef] }],
-    [
-      'types',
-      { ids: [report.id], subjects: [conversationRef], types: reportTypes },
-    ],
-  ] as const)('links reports using the %s scope', (scope, expected) => {
-    expect(
-      getAccountReportAction({
-        ...options,
-        report: conversationReport,
-        scope,
-        reportTypes,
-      }),
-    ).toEqual(expected)
+    reportTypes: [report.reportType],
+  })
+  expect(action).toEqual({
+    ids: [report.id],
+    subjects: [{ $type: 'chat.bsky.convo.defs#convoRef', did, convoId: 'example' }],
   })
 })
 

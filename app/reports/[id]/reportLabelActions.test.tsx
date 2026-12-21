@@ -196,12 +196,17 @@ beforeEach(() => {
 })
 
 describe('conversation report closure with an account takedown', () => {
+  const conversationRef = {
+    $type: 'chat.bsky.convo.defs#convoRef',
+    did: 'did:plc:alice',
+    convoId: 'example',
+  }
   const conversation = {
     type: 'conversation',
-    subject: 'at://did:plc:alice/chat.bsky.convo/example',
+    subject: `at://${conversationRef.did}/chat.bsky.convo/${conversationRef.convoId}`,
   }
   const takedown = {
-    subject: { $type: ACCOUNT_SUBJECT, did: 'did:plc:alice' },
+    subject: { $type: ACCOUNT_SUBJECT, did: conversationRef.did },
     createdBy: 'did:plc:moderator',
     event: { $type: MOD_EVENTS.TAKEDOWN },
   }
@@ -219,10 +224,14 @@ describe('conversation report closure with an account takedown', () => {
     const submit = capture(spam, [spam], { subject: conversation })
     expect(scopes()).toEqual(['none', 'current', 'types', 'allOwned'])
     expect(mocks.reportClosure?.value).toBe('types')
-    await submit(takedown)
-    expect(mocks.onSubmit).toHaveBeenCalledWith({
+    const temporary = {
       ...takedown,
-      reportAction: expect.objectContaining({ ids: [42], types: [spam] }),
+      event: { ...takedown.event, durationInHours: 24 },
+    }
+    await submit(temporary)
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...temporary,
+      reportAction: { ids: [42], types: [spam], subjects: [conversationRef] },
     })
   })
 
@@ -250,10 +259,9 @@ describe('conversation report closure with an account takedown', () => {
 
   it('resolves conversation appeals on the conversation', async () => {
     mocks.applyToAccount = true
-    const convo = { did: 'did:plc:alice', convoId: 'example' }
     mocks.getEvent.mockResolvedValue({
       data: {
-        subject: { $type: 'tools.ozone.moderation.defs#convoView', ...convo },
+        subject: { ...conversationRef, $type: 'tools.ozone.moderation.defs#convoView' },
       },
     })
     const submit = capture('tools.ozone.report.defs#reasonAppeal', undefined, {
@@ -264,7 +272,7 @@ describe('conversation report closure with an account takedown', () => {
     expect(mocks.onSubmit).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
-        subject: { $type: 'chat.bsky.convo.defs#convoRef', ...convo },
+        subject: conversationRef,
         event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
       }),
     )
