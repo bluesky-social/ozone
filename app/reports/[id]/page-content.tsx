@@ -1110,13 +1110,6 @@ export function ReportDetailLayout(props: {
     isSubjectRecord &&
     report.status !== 'closed' &&
     canCloseOwnedContentReport(report.subject.type, modEventType)
-  const showReportClosureScope =
-    showReportAction &&
-    !isAppeal &&
-    (usePermanentActionedDefault ||
-      !applyToAccount ||
-      showAccountReportClosure ||
-      !!messageAccountAction)
   const permanentAccountTakedownFromContent =
     selectedAction === 'takedown' &&
     (report.subject.type === 'record' || report.subject.type === 'message') &&
@@ -1127,6 +1120,23 @@ export function ReportDetailLayout(props: {
     isSubjectDid || applyToAccount || permanentAccountTakedownFromContent,
     modEventType,
   )
+  const showConversationAllOwned =
+    applyToAccount &&
+    report.subject.type === 'conversation' &&
+    report.status !== 'closed' &&
+    showAllOwned
+  const showAllOwnedOption =
+    showConversationAllOwned || (!usePermanentActionedDefault && showAllOwned)
+  const showReportClosureScope =
+    showReportAction &&
+    !isAppeal &&
+    (usePermanentActionedDefault ||
+      !applyToAccount ||
+      showAccountReportClosure ||
+      showConversationAllOwned ||
+      !!messageAccountAction)
+  const showStandardClosureOptions =
+    !showConversationAllOwned || usePermanentActionedDefault
 
   const initialReportActionScope = useSubjectTakedownClosureDefault
     ? 'types'
@@ -1148,9 +1158,13 @@ export function ReportDetailLayout(props: {
         : (chosenReportActionScope ?? initialReportActionScope)
   const reportActionScope = isAppeal
     ? 'current'
-    : usePermanentActionedDefault
-      ? permanentReportActionScope
-      : standardReportActionScope
+    : showConversationAllOwned && chosenReportActionScope === 'allOwned'
+      ? 'allOwned'
+      : usePermanentActionedDefault
+        ? permanentReportActionScope
+        : showConversationAllOwned
+          ? 'none'
+          : standardReportActionScope
 
   const actionedSubjectTypes = actionedDefault?.subjectTypes ?? []
   const noActionReasons = getNoActionReasonsForRule(
@@ -1224,12 +1238,12 @@ export function ReportDetailLayout(props: {
   }[reportActionScope]
 
   useEffect(() => {
-    if (!showAllOwned) {
+    if (!showAllOwnedOption) {
       setChosenReportActionScope((scope) =>
         scope === 'allOwned' ? null : scope,
       )
     }
-  }, [showAllOwned])
+  }, [showAllOwnedOption])
 
   const subjectDid =
     report.subject.repo?.did || profile?.did || repo?.did || record?.repo.did
@@ -1672,13 +1686,14 @@ export function ReportDetailLayout(props: {
                         | 'all'
                         | 'types'
                         | 'allOwned'
-                      if (usePermanentActionedDefault) {
+                      if (usePermanentActionedDefault && scope !== 'allOwned') {
                         if (
                           scope === 'none' ||
                           scope === 'current' ||
                           scope === 'types'
                         ) {
                           setPermanentReportActionScope(scope)
+                          setChosenReportActionScope(null)
                         }
                         return
                       }
@@ -1696,26 +1711,29 @@ export function ReportDetailLayout(props: {
                       (applyToAccount && !messageAccountAction)) && (
                       <option value="none">Keep all reports open</option>
                     )}
-                    <option value="current">
-                      {messageAccountAction && !showAccountReportClosure
-                        ? 'Keep this message report open'
-                        : showNoActionCheckbox
-                          ? 'Close this report as actioned'
-                          : 'Close this report only'}
-                    </option>
+                    {showStandardClosureOptions && (
+                      <option value="current">
+                        {messageAccountAction && !showAccountReportClosure
+                          ? 'Keep this message report open'
+                          : showNoActionCheckbox
+                            ? 'Close this report as actioned'
+                            : 'Close this report only'}
+                      </option>
+                    )}
                     {!usePermanentActionedDefault && !applyToAccount && (
                       <option value="all">
                         Close all open reports on subject
                       </option>
                     )}
-                    {(usePermanentActionedDefault ||
-                      !messageAccountAction ||
-                      showAccountReportClosure) && (
-                      <option value="types">
-                        Close reports of specific types
-                      </option>
-                    )}
-                    {!usePermanentActionedDefault && showAllOwned && (
+                    {showStandardClosureOptions &&
+                      (usePermanentActionedDefault ||
+                        !messageAccountAction ||
+                        showAccountReportClosure) && (
+                        <option value="types">
+                          Close reports of specific types
+                        </option>
+                      )}
+                    {showAllOwnedOption && (
                       <option value="allOwned">
                         Close all reports on the account and owned subjects
                       </option>

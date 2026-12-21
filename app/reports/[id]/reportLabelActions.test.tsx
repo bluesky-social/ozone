@@ -3,10 +3,12 @@ import {
   createElement,
   isValidElement,
   type ComponentProps,
+  type ReactElement,
   type ReactNode,
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Select } from '@/common/forms'
 import { MOD_EVENTS } from '@/mod-event/constants'
 import { CloseOtherReportsCheckbox } from '@/reports/report-closure/CloseOtherReportsCheckbox'
 import {
@@ -48,6 +50,7 @@ const mocks = vi.hoisted(() => ({
   applyToAccount: false,
   eventType: '',
   settings: null as ReportClosureConfig | null,
+  reportClosureMarkup: '',
   checkbox: undefined as
     | ComponentProps<typeof CloseOtherReportsCheckbox>
     | undefined,
@@ -55,24 +58,34 @@ const mocks = vi.hoisted(() => ({
   getEvent: vi.fn(),
 }))
 
-// Capture the checkbox alongside the submit handler without rendering the report previews.
+// Render the closure select and capture the checkbox without rendering the report previews.
 vi.mock('@/common/video/TimestampContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/common/video/TimestampContext')>()),
   VideoTimestampProvider: ({ children }: { children: ReactNode }) => {
-    const captureCheckbox = (nodes: ReactNode) => {
+    let closureSelect: ReactElement | null = null
+    const captureClosureControls = (nodes: ReactNode) => {
       Children.forEach(nodes, (node) => {
-        if (!isValidElement<{ children?: ReactNode }>(node)) return
+        if (
+          !isValidElement<{ children?: ReactNode; 'aria-label'?: string }>(node)
+        ) {
+          return
+        }
         if (node.type === CloseOtherReportsCheckbox) {
           mocks.checkbox = node.props as ComponentProps<
             typeof CloseOtherReportsCheckbox
           >
+        } else if (
+          node.type === Select &&
+          node.props['aria-label'] === 'Report closure'
+        ) {
+          closureSelect = node
         } else {
-          captureCheckbox(node.props.children)
+          captureClosureControls(node.props.children)
         }
       })
     }
-    captureCheckbox(children)
-    return null
+    captureClosureControls(children)
+    return closureSelect
   },
 }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
@@ -147,9 +160,11 @@ const event = (cid: string, create: string[], negate: string[]) => ({
 function capture(
   reportType: string,
   queueReportTypes?: string[],
-  review: Partial<Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment'>> = {},
+  review: Partial<
+    Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment' | 'subject'>
+  > = {},
 ) {
-  renderToStaticMarkup(createElement(ReportDetailLayout, {
+  mocks.reportClosureMarkup = renderToStaticMarkup(createElement(ReportDetailLayout, {
     report: {
       id: 42,
       status: 'open',
@@ -160,7 +175,7 @@ function capture(
       subject: { type: 'record', subject: uri, status: { subject } },
       ...review,
     } as any,
-    subject: uri,
+    subject: review.subject?.subject ?? uri,
     setSubject: vi.fn(),
     onSubmit: mocks.onSubmit,
     onCancel: vi.fn(),
@@ -176,8 +191,55 @@ beforeEach(() => {
   mocks.applyToAccount = false
   mocks.eventType = MOD_EVENTS.LABEL
   mocks.settings = null
+  mocks.reportClosureMarkup = ''
   mocks.checkbox = undefined
   mocks.getEvent.mockReset().mockResolvedValue({ data: { subject: {} } })
+})
+
+describe('conversation report closure with an account takedown', () => {
+  const conversation = {
+    type: 'conversation',
+    subject: 'at://did:plc:alice/chat.bsky.convo/example',
+  }
+
+  beforeEach(() => {
+    mocks.eventType = MOD_EVENTS.TAKEDOWN
+  })
+
+  it('offers account-wide closure as an opt-in and leaves reports open by default', async () => {
+    mocks.applyToAccount = true
+    const submit = capture(spam, undefined, { subject: conversation })
+    expect(mocks.reportClosureMarkup).toContain(
+      '<option value="allOwned">Close all reports on the account and owned subjects</option>',
+    )
+    expect(mocks.reportClosureMarkup).toContain(
+      '<option value="none" selected="">Keep all reports open</option>',
+    )
+
+    const input = {
+      subject: { $type: 'com.atproto.admin.defs#repoRef', did: 'did:plc:alice' },
+      createdBy: 'did:plc:moderator',
+      event: { $type: MOD_EVENTS.TAKEDOWN },
+    }
+    await submit(input)
+    expect(mocks.onSubmit).toHaveBeenCalledOnce()
+    expect(mocks.onSubmit).toHaveBeenCalledWith(input)
+    expect(mocks.closeReports).not.toHaveBeenCalled()
+  })
+
+  it('offers account-wide closure alongside the configured permanent takedown default', () => {
+    mocks.applyToAccount = true
+    mocks.permanentTakedown = true
+    mocks.settings = reportClosureConfig
+    capture(spam, undefined, { subject: conversation })
+    expect(mocks.reportClosureMarkup).toContain('<option value="allOwned">')
+    expect(mocks.reportClosureMarkup).toContain('<option value="types" selected="">')
+  })
+
+  it('omits account-wide closure when the action targets the conversation', () => {
+    capture(spam, undefined, { subject: conversation })
+    expect(mocks.reportClosureMarkup).not.toContain('<option value="allOwned">')
+  })
 })
 
 describe('permanent account takedown report closure', () => {
