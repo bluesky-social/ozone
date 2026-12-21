@@ -56,6 +56,24 @@ const options = {
   scope: 'current' as const,
 }
 
+it('links only the current conversation report when that scope is selected', () => {
+  const action = getAccountReportAction({
+    ...options,
+    report: {
+      ...report,
+      subject: {
+        type: 'conversation',
+        subject: `at://${did}/chat.bsky.convo/example`,
+      },
+    },
+    reportTypes: [report.reportType],
+  })
+  expect(action).toEqual({
+    ids: [report.id],
+    subjects: [{ $type: 'chat.bsky.convo.defs#convoRef', did, convoId: 'example' }],
+  })
+})
+
 describe('closing a message report with an account takedown', () => {
   const messageReport = {
     ...report,
@@ -303,18 +321,15 @@ describe('closing a record report with an account action', () => {
     ).toThrow('must target the reported subject’s owner')
   })
 
-  it.each(['account', 'conversation'])(
-    'does not enable this closure path for a %s report',
-    (type) => {
-      expect(canCloseOwnedContentReport(type, MOD_EVENTS.TAKEDOWN)).toBe(false)
-      expect(() =>
-        getAccountReportAction({
-          ...options,
-          report: { ...report, subject: { ...report.subject, type } },
-        }),
-      ).toThrow('cannot close the current report')
-    },
-  )
+  it('does not enable this closure path for an account report', () => {
+    expect(canCloseOwnedContentReport('account', MOD_EVENTS.TAKEDOWN)).toBe(false)
+    expect(() =>
+      getAccountReportAction({
+        ...options,
+        report: { ...report, subject: { type: 'account', subject: did } },
+      }),
+    ).toThrow('cannot close the current report')
+  })
 
   it.each([MOD_EVENTS.ESCALATE, MOD_EVENTS.RESOLVE_APPEAL, MOD_EVENTS.EMAIL])(
     'does not offer closure for %s',

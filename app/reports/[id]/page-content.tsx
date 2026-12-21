@@ -636,7 +636,7 @@ export function ReportDetailLayout(props: {
     'none' | 'current' | 'all' | 'types' | 'allOwned' | null
   >(null)
   const [permanentReportActionScope, setPermanentReportActionScope] = useState<
-    'none' | 'current' | 'types'
+    'none' | 'current' | 'types' | 'allOwned'
   >('types')
   const [reportActionTypes, setReportActionTypes] = useState<string[]>(() =>
     report.subject.type === 'message' && report.reportType
@@ -852,6 +852,7 @@ export function ReportDetailLayout(props: {
         if (
           applyToAccount &&
           isCascaded &&
+          !(isAppeal && report.subject.type === 'conversation') &&
           canCloseOwnedContentReport(report.subject.type, eventType)
         ) {
           const messageSubject =
@@ -1127,6 +1128,12 @@ export function ReportDetailLayout(props: {
     isSubjectDid || applyToAccount || permanentAccountTakedownFromContent,
     modEventType,
   )
+  const showConversationAllOwned =
+    showAccountReportClosure &&
+    report.subject.type === 'conversation' &&
+    showAllOwned
+  const showAllOwnedOption =
+    showConversationAllOwned || (!usePermanentActionedDefault && showAllOwned)
 
   const initialReportActionScope = useSubjectTakedownClosureDefault
     ? 'types'
@@ -1149,7 +1156,9 @@ export function ReportDetailLayout(props: {
   const reportActionScope = isAppeal
     ? 'current'
     : usePermanentActionedDefault
-      ? permanentReportActionScope
+      ? permanentReportActionScope === 'allOwned' && !showConversationAllOwned
+        ? 'types'
+        : permanentReportActionScope
       : standardReportActionScope
 
   const actionedSubjectTypes = actionedDefault?.subjectTypes ?? []
@@ -1530,6 +1539,7 @@ export function ReportDetailLayout(props: {
                     onChange={(e) => {
                       setApplyToAccount(e.target.checked)
                       setChosenReportActionScope(null)
+                      setPermanentReportActionScope('types')
                       accountReportActionStarted.current = false
                     }}
                     label="Apply action to account"
@@ -1673,11 +1683,7 @@ export function ReportDetailLayout(props: {
                         | 'types'
                         | 'allOwned'
                       if (usePermanentActionedDefault) {
-                        if (
-                          scope === 'none' ||
-                          scope === 'current' ||
-                          scope === 'types'
-                        ) {
+                        if (scope !== 'all') {
                           setPermanentReportActionScope(scope)
                         }
                         return
@@ -1715,7 +1721,7 @@ export function ReportDetailLayout(props: {
                         Close reports of specific types
                       </option>
                     )}
-                    {!usePermanentActionedDefault && showAllOwned && (
+                    {showAllOwnedOption && (
                       <option value="allOwned">
                         Close all reports on the account and owned subjects
                       </option>

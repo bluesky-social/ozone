@@ -5,6 +5,7 @@ import type {
 } from '@atproto/api'
 import { MOD_EVENTS } from '@/mod-event/constants'
 import { canTargetAllOwned } from './allOwnedScope'
+import { CollectionId } from './helpers/subject'
 import { isAppealReportType } from './utils'
 
 type ReportAction = ToolsOzoneModerationEmitEvent.ReportAction
@@ -22,7 +23,8 @@ export function canCloseOwnedContentReport(
   eventType: string,
 ): boolean {
   return (
-    (subjectType === 'record' && CLOSING_EVENTS.has(eventType)) ||
+    ((subjectType === 'record' || subjectType === 'conversation') &&
+      CLOSING_EVENTS.has(eventType)) ||
     (subjectType === 'message' && eventType === MOD_EVENTS.TAKEDOWN)
   )
 }
@@ -91,6 +93,24 @@ export function getAccountReportAction({
     }
     // Include message reports in the match, then restrict it to the explicit ID.
     return { ids: [report.id], subjectTypes: ['message'] }
+  }
+  if (report.subject.type === 'conversation') {
+    if (reportUri.collection !== CollectionId.Convo || !reportUri.rkey) {
+      throw new Error('Cannot determine the reported conversation')
+    }
+    const conversationRef = {
+      $type: 'chat.bsky.convo.defs#convoRef',
+      did: reportUri.host,
+      convoId: reportUri.rkey,
+    } satisfies ChatBskyConvoDefs.ConvoRef
+    const reportAction: ReportAction = {
+      ids: [report.id],
+      subjects: [conversationRef],
+    }
+    if (scope === 'types' && reportTypes?.length) {
+      reportAction.types = reportTypes
+    }
+    return reportAction
   }
   if (scope === 'types' && reportTypes?.length) {
     const record = report.subject.record

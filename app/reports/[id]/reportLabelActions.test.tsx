@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Select } from '@/common/forms'
 import { MOD_EVENTS } from '@/mod-event/constants'
 import { CloseOtherReportsCheckbox } from '@/reports/report-closure/CloseOtherReportsCheckbox'
 import {
@@ -41,6 +42,11 @@ const reportClosureConfig: ReportClosureConfig = {
   ],
 }
 
+type ClosureSelectProps = Pick<
+  ComponentProps<'select'>,
+  'aria-label' | 'children' | 'value'
+>
+
 const mocks = vi.hoisted(() => ({
   onSubmit: vi.fn(),
   closeReports: vi.fn(),
@@ -48,6 +54,7 @@ const mocks = vi.hoisted(() => ({
   applyToAccount: false,
   eventType: '',
   settings: null as ReportClosureConfig | null,
+  reportClosure: undefined as ClosureSelectProps | undefined,
   checkbox: undefined as
     | ComponentProps<typeof CloseOtherReportsCheckbox>
     | undefined,
@@ -55,23 +62,28 @@ const mocks = vi.hoisted(() => ({
   getEvent: vi.fn(),
 }))
 
-// Capture the checkbox alongside the submit handler without rendering the report previews.
+// Capture the closure controls without rendering the report previews.
 vi.mock('@/common/video/TimestampContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/common/video/TimestampContext')>()),
   VideoTimestampProvider: ({ children }: { children: ReactNode }) => {
-    const captureCheckbox = (nodes: ReactNode) => {
+    const captureClosureControls = (nodes: ReactNode) => {
       Children.forEach(nodes, (node) => {
-        if (!isValidElement<{ children?: ReactNode }>(node)) return
+        if (!isValidElement<ClosureSelectProps>(node)) return
         if (node.type === CloseOtherReportsCheckbox) {
           mocks.checkbox = node.props as ComponentProps<
             typeof CloseOtherReportsCheckbox
           >
+        } else if (
+          node.type === Select &&
+          node.props['aria-label'] === 'Report closure'
+        ) {
+          mocks.reportClosure = node.props
         } else {
-          captureCheckbox(node.props.children)
+          captureClosureControls(node.props.children)
         }
       })
     }
-    captureCheckbox(children)
+    captureClosureControls(children)
     return null
   },
 }))
@@ -147,8 +159,11 @@ const event = (cid: string, create: string[], negate: string[]) => ({
 function capture(
   reportType: string,
   queueReportTypes?: string[],
-  review: Partial<Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment'>> = {},
+  review: Partial<
+    Pick<ToolsOzoneReportDefs.ReportView, 'status' | 'assignment' | 'subject'>
+  > = {},
 ) {
+  mocks.reportClosure = undefined
   renderToStaticMarkup(createElement(ReportDetailLayout, {
     report: {
       id: 42,
@@ -160,7 +175,7 @@ function capture(
       subject: { type: 'record', subject: uri, status: { subject } },
       ...review,
     } as any,
-    subject: uri,
+    subject: review.subject?.subject ?? uri,
     setSubject: vi.fn(),
     onSubmit: mocks.onSubmit,
     onCancel: vi.fn(),
@@ -178,6 +193,90 @@ beforeEach(() => {
   mocks.settings = null
   mocks.checkbox = undefined
   mocks.getEvent.mockReset().mockResolvedValue({ data: { subject: {} } })
+})
+
+describe('conversation report closure with an account takedown', () => {
+  const conversationRef = {
+    $type: 'chat.bsky.convo.defs#convoRef',
+    did: 'did:plc:alice',
+    convoId: 'example',
+  }
+  const conversation = {
+    type: 'conversation',
+    subject: `at://${conversationRef.did}/chat.bsky.convo/${conversationRef.convoId}`,
+  }
+  const takedown = {
+    subject: { $type: ACCOUNT_SUBJECT, did: conversationRef.did },
+    createdBy: 'did:plc:moderator',
+    event: { $type: MOD_EVENTS.TAKEDOWN },
+  }
+  const scopes = () =>
+    Children.map(mocks.reportClosure?.children, (option) =>
+      isValidElement<{ value: string }>(option) ? option.props.value : null,
+    )
+
+  beforeEach(() => {
+    mocks.eventType = MOD_EVENTS.TAKEDOWN
+  })
+
+  it('offers the standard account closure scopes and links the default selection', async () => {
+    mocks.applyToAccount = true
+    const submit = capture(spam, [spam], { subject: conversation })
+    expect(scopes()).toEqual(['none', 'current', 'types', 'allOwned'])
+    expect(mocks.reportClosure?.value).toBe('types')
+    const temporary = {
+      ...takedown,
+      event: { ...takedown.event, durationInHours: 24 },
+    }
+    await submit(temporary)
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...temporary,
+      reportAction: { ids: [42], types: [spam], subjects: [conversationRef] },
+    })
+  })
+
+  it('uses configured subject types by default and offers account-wide closure', async () => {
+    mocks.applyToAccount = true
+    mocks.permanentTakedown = true
+    mocks.settings = reportClosureConfig
+    const submit = capture(spam, undefined, { subject: conversation })
+    expect(scopes()).toContain('allOwned')
+    await submit(takedown)
+    expect(mocks.onSubmit).toHaveBeenCalledWith({
+      ...takedown,
+      reportAction: {
+        ids: [42],
+        types: [spam],
+        subjectTypes: ['account', 'record', 'message', 'conversation'],
+      },
+    })
+  })
+
+  it('offers subject-wide closure when the action targets the conversation', () => {
+    capture(spam, undefined, { subject: conversation })
+    expect(scopes()).toEqual(['current', 'all', 'types'])
+  })
+
+  it('resolves conversation appeals on the conversation', async () => {
+    mocks.applyToAccount = true
+    mocks.getEvent.mockResolvedValue({
+      data: {
+        subject: { ...conversationRef, $type: 'tools.ozone.moderation.defs#convoView' },
+      },
+    })
+    const submit = capture('tools.ozone.report.defs#reasonAppeal', undefined, {
+      subject: conversation,
+    })
+    await submit(takedown)
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(1, takedown)
+    expect(mocks.onSubmit).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        subject: conversationRef,
+        event: expect.objectContaining({ $type: MOD_EVENTS.RESOLVE_APPEAL }),
+      }),
+    )
+  })
 })
 
 describe('permanent account takedown report closure', () => {
