@@ -4,7 +4,7 @@ import { AtUri, ToolsOzoneVerificationGrantVerifications } from '@atproto/api'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'react-toastify'
 
-export const useVerifier = () => {
+export const useVerifier = (beforeSubmit?: () => Promise<void>) => {
   const labelerAgent = useLabelerAgent()
   const queryClient = useQueryClient()
 
@@ -12,6 +12,7 @@ export const useVerifier = () => {
     mutationFn: async (
       verifications: ToolsOzoneVerificationGrantVerifications.VerificationInput[],
     ) => {
+      await beforeSubmit?.()
       let verified = 0
       let failed = 0
 
@@ -22,7 +23,7 @@ export const useVerifier = () => {
           })
 
         data.verifications.forEach((v) => {
-          queryClient.invalidateQueries(['modActionSubject', v.subject])
+          queryClient.invalidateQueries({ queryKey: ['modActionSubject', v.subject] })
         })
 
         verified += data.verifications.length
@@ -48,6 +49,7 @@ export const useVerifier = () => {
 
   const revoke = useMutation({
     mutationFn: async (uris: string[]) => {
+      await beforeSubmit?.()
       const data: {
         revokedVerifications: string[]
         failedRevocations: string[]
@@ -62,10 +64,9 @@ export const useVerifier = () => {
             uris: chunk,
           })
         chunkData.revokedVerifications.forEach((uri) => {
-          queryClient.invalidateQueries([
-            'modActionSubject',
-            getDidFromUri(uri),
-          ])
+          queryClient.invalidateQueries({
+            queryKey: ['modActionSubject', getDidFromUri(uri)],
+          })
           data.revokedVerifications.push(uri)
         })
         data.failedRevocations.push(

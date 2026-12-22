@@ -77,6 +77,39 @@ export const buildBlueSkyAppUrl = (
   return url
 }
 
+/**
+ * Format an AT-URI for the bluesky app. Handles mapping collections to app-specific short names.
+ */
+export const formatAndBuildBlueSkyAppUrl = (
+  params: { did: string } & ({ collection: string; rkey: string } | {}),
+) => {
+  // profile
+  if (!('collection' in params) || params.collection === CollectionId.Profile) {
+    return buildBlueSkyAppUrl({ did: params.did })
+  }
+
+  // starter pack
+  if (params.collection === CollectionId.StarterPack) {
+    return `${SOCIAL_APP_URL}/starter-pack/${params.did}/${params.rkey}`
+  }
+
+  // other
+  const map: Record<string, string> = {
+    [CollectionId.Post]: 'post',
+    [CollectionId.List]: 'lists',
+    [CollectionId.FeedGenerator]: 'feed',
+  }
+  const shortName =
+    params.collection in map
+      ? map[params.collection]
+      : params.collection.split('.').pop() || params.collection
+  return buildBlueSkyAppUrl({
+    did: params.did,
+    collection: shortName,
+    rkey: params.rkey,
+  })
+}
+
 type BlueSkyAppUrlFragments = {
   did?: string
   handle?: string
@@ -133,20 +166,18 @@ export const getFragmentsFromBlueSkyAppUrl = (url: string) => {
 export const buildAtUriFromFragments = (
   fragments: BlueSkyAppUrlFragments | null,
 ) => {
-  if (fragments?.did || fragments?.handle) {
-    try {
-      const uri = AtUri.make(
-        `${fragments?.did || fragments?.handle}`,
-        fragments.collection,
-        fragments.rkey,
-      )
-      return uri.toString()
-    } catch (e) {
-      return ''
-    }
-  }
+  if (!fragments) return ''
+  const actor = fragments.did || fragments.handle
+  if (!actor) return ''
 
-  return ''
+  try {
+    const uri = fragments.collection
+      ? AtUri.make(actor, fragments.collection, fragments.rkey)
+      : AtUri.make(actor)
+    return uri.toString()
+  } catch (e) {
+    return ''
+  }
 }
 
 export const isValidDid = (did?: string | null) => did?.startsWith('did:')
@@ -191,6 +222,26 @@ export function isNonNullable<V>(v: V): v is NonNullable<V> {
 
 export function capitalize(str: string) {
   return str.charAt(0).toUpperCase() + str.slice(1)
+}
+
+/**
+ * Validate an NSID (Namespaced Identifier) string.
+ * Format: at least 3 dot-separated segments where each segment is alphanumeric/hyphen,
+ * e.g. "app.bsky.feed.post". Returns null if valid, or an error message string.
+ */
+const NSID_SEGMENT = /^[a-zA-Z][a-zA-Z0-9-]*$/
+export function validateNsid(value: string): string | null {
+  const segments = value.split('.')
+  if (segments.length < 3) {
+    return 'NSID must have at least 3 segments'
+  }
+  for (const seg of segments) {
+    if (!seg) return 'NSID segments cannot be empty'
+    if (!NSID_SEGMENT.test(seg)) {
+      return `Invalid segment "${seg}" — must start with a letter and contain only letters, digits, or hyphens`
+    }
+  }
+  return null
 }
 
 export interface BatchedOperationOptions<T, R> {
@@ -402,3 +453,23 @@ export function getReadableTextColor(backgroundColor: string) {
 export const MINUTE = 60 * 1000
 export const HOUR = 60 * MINUTE
 export const DAY = 24 * HOUR
+
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
+  const hours = Math.floor(seconds / 3600)
+  const mins = Math.round((seconds % 3600) / 60)
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`
+}
+
+export const numberToString = (value: number | string | undefined) => {
+  if (value === undefined) return '-'
+  if (typeof value === 'number' && (isNaN(value) || !isFinite(value))) {
+    return '-'
+  }
+  return value.toString()
+}
+
+export function randomInt(min: number, max: number) {
+  return Math.floor(Math.random() * (max - min + 1)) + min
+}

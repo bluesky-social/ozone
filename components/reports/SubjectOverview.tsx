@@ -1,8 +1,11 @@
 import Link from 'next/link'
 import { ArrowTopRightOnSquareIcon } from '@heroicons/react/20/solid'
+import { ChatBskyConvoDefs, asPredicate } from '@atproto/api'
 import { classNames, createAtUri, parseAtUri, truncate } from '@/lib/util'
 import { CollectionId } from './helpers/subject'
 import { usePathname, useSearchParams } from 'next/navigation'
+
+const isConvoRef = asPredicate(ChatBskyConvoDefs.validateConvoRef)
 
 // Renders @handle with link to the repo so that clicking the link can open all reports for that repo's did
 const OtherReportsForAuthorLink = ({
@@ -60,7 +63,12 @@ const CollectionLink = ({
 
   return (
     <>
-      <Link href={`/repositories/${repoUrl}`} target="_blank" prefetch={false}>
+      <Link
+        href={`/repositories/${repoUrl}`}
+        target="_blank"
+        prefetch={false}
+        className="text-gray-600 hover:text-gray-900 dark:text-gray-100 dark:hover:text-gray-300"
+      >
         <ArrowTopRightOnSquareIcon className="inline-block h-4 w-4 mr-1" />
       </Link>
       <Link
@@ -82,12 +90,17 @@ export function SubjectOverview(props: {
   hideActor?: boolean
 }) {
   const { subject, subjectRepoHandle, withTruncation = true, hideActor } = props
-  const summary =
-    typeof subject['did'] === 'string'
-      ? { did: subject['did'], collection: null, rkey: null }
-      : typeof subject['uri'] === 'string'
-      ? parseAtUri(subject['uri'])
-      : null
+  const summary = isConvoRef(subject)
+    ? {
+        did: subject.did,
+        collection: CollectionId.Convo,
+        rkey: subject.convoId,
+      }
+    : typeof subject['did'] === 'string'
+    ? { did: subject['did'], collection: null, rkey: null }
+    : typeof subject['uri'] === 'string'
+    ? parseAtUri(subject['uri'])
+    : null
 
   if (!summary) {
     return null
@@ -195,6 +208,30 @@ export function SubjectOverview(props: {
       )
     }
 
+    if (summary.collection === CollectionId.Convo) {
+      return (
+        <div className="flex flex-row items-center">
+          <CollectionLink
+            repoUrl={summary.did}
+            uri={createAtUri(summary)}
+            collectionName="conversation"
+            omitQueryParams={props.omitQueryParamsInLinks}
+          />
+          {!hideActor && (
+            <>
+              by
+              <OtherReportsForAuthorLink
+                did={summary.did}
+                repoText={repoText}
+                className="ml-1"
+                omitQueryParams={props.omitQueryParamsInLinks}
+              />
+            </>
+          )}
+        </div>
+      )
+    }
+
     return (
       <div className="flex flex-row items-center">
         <CollectionLink
@@ -228,6 +265,7 @@ export function SubjectOverview(props: {
         href={`/repositories/${summary.did}`}
         prefetch={false}
         target="_blank"
+        className="text-gray-600 hover:text-gray-900 dark:text-gray-100 dark:hover:text-gray-300"
       >
         <ArrowTopRightOnSquareIcon className="inline-block h-4 w-4 mr-1" />
       </Link>

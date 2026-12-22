@@ -34,6 +34,23 @@ const GroupTitles = {
   dids: 'Accounts',
 }
 
+export function WorkspaceSubjectOverview({
+  subject,
+  subjectRepoHandle,
+}: {
+  subject: string
+  subjectRepoHandle?: string
+}) {
+  return (
+    <SubjectOverview
+      subject={subject.startsWith('did:') ? { did: subject } : { uri: subject }}
+      // Close Workspace when a subject link opens the Quick Action Panel.
+      omitQueryParamsInLinks={['workspaceOpen']}
+      subjectRepoHandle={subjectRepoHandle}
+    />
+  )
+}
+
 const isString = (value: unknown): value is string => typeof value === 'string'
 const ifStringArray = (value: unknown): undefined | string[] =>
   Array.isArray(value) && value.every(isString) ? value : undefined
@@ -215,7 +232,7 @@ const ListItem = <ItemType extends string>({
   return (
     <Card key={item}>
       <div className="flex items-center justify-between space-x-4">
-        <div className="flex items-center">
+        <div className="flex items-center min-w-0 flex-wrap gap-y-1">
           <Checkbox
             id={item}
             name="workspaceItem"
@@ -224,19 +241,12 @@ const ListItem = <ItemType extends string>({
             ref={onRef}
             onMouseDown={onChange}
           />
-          {itemData ? (
+          <WorkspaceSubjectOverview
+            subject={item}
+            subjectRepoHandle={itemData?.repo?.handle}
+          />
+          {itemData && (
             <>
-              <SubjectOverview
-                subject={
-                  item.startsWith('did:') ? { did: item } : { uri: item }
-                }
-                // Some links in the subject overview open the subject in quick action panel
-                // however since this element is inside workspace panel, the link will have params
-                // to open both quick action panel and workspace which would cause overlapping issues.
-                // This ensures that we only open the quick action panel when the link is clicked.
-                omitQueryParamsInLinks={['workspaceOpen']}
-                subjectRepoHandle={itemData.repo?.handle}
-              />
               {profileDetails && (
                 <>
                   <HighProfileStatusBadge profile={profileDetails} />
@@ -283,7 +293,7 @@ const ListItem = <ItemType extends string>({
                 />
               )}
               {!!displayLabels?.length && (
-                <div className="flex ml-1">
+                <div className="flex flex-wrap gap-1 ml-1">
                   {displayLabels.map((label) => (
                     <ModerationLabel
                       key={`${label.src}_${label.val}`}
@@ -293,28 +303,23 @@ const ListItem = <ItemType extends string>({
                 </div>
               )}
               {!!langTagsFromRecord?.length && (
-                <div className="flex ml-1">
+                <div className="flex flex-wrap gap-1 ml-1">
                   {langTagsFromRecord.map((tag) => (
                     <SubjectTag key={tag} tag={tag} />
                   ))}
                 </div>
               )}
               {!!displayTags?.length && (
-                <div className="flex ml-1">
+                <div className="flex flex-wrap gap-1 ml-1">
                   {displayTags.map((tag) => (
                     <SubjectTag key={tag} tag={tag} />
                   ))}
                 </div>
               )}
             </>
-          ) : (
-            <SubjectOverview
-              subject={item.startsWith('did:') ? { did: item } : { uri: item }}
-              omitQueryParamsInLinks={['workspaceOpen']}
-            />
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-shrink-0">
           <ActionButton size="sm" appearance="outlined" onClick={onRemoveItem}>
             <TrashIcon className="h-3 w-3" />
           </ActionButton>

@@ -111,7 +111,7 @@ export const ModEventSelectorButton = ({
   const canSendEmail = usePermission('canSendEmail')
   const canVerify = usePermission('canVerify')
   const canPurgeAgeAssurance = usePermission('canPurgeAgeAssurance')
-  const { takendown, reviewState, appealed, tags } = subjectStatus || {}
+  const { reviewState, appealed, tags, takendown } = subjectStatus || {}
   const isMutedSubject = isSubjectMuted(subjectStatus)
   const isMutedReporter = isReporterMuted(subjectStatus)
 

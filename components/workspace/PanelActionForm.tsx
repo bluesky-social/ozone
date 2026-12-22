@@ -9,22 +9,32 @@ import { WORKSPACE_FORM_ID } from './constants'
 import { EmailComposer } from 'components/email/Composer'
 import { EmailComposerData } from 'components/email/helpers'
 import { ActionPolicySelector } from '@/reports/ModerationForm/ActionPolicySelector'
-import { getBatchId, regenerateBatchId } from '@/lib/batchId'
-import { useState } from 'react'
+import { getBatchId, regenerateBatchId, setBatchId } from '@/lib/batchId'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'react-toastify'
 import { ModToolForm } from './ModToolForm'
 import { TakedownScheduleSelector } from '@/reports/ModerationForm/TakedownScheduleSelector'
+import { supportsBatchedWorkspaceEvent } from '@/mod-event/helpers/emitEvent'
+import { requiresNoActionCheck } from './noAction'
 
 export const WorkspacePanelActionForm = ({
   handleEmailSubmit,
   modEventType,
   setModEventType,
   onCancel,
+  batchRequests,
+  setBatchRequests,
+  isSubmitting,
+  submitError,
 }: {
   handleEmailSubmit: (emailData: EmailComposerData) => Promise<void>
   modEventType: string
   setModEventType: (action: string) => void
   onCancel: () => void
+  batchRequests: boolean
+  setBatchRequests: (enabled: boolean) => void
+  isSubmitting: boolean
+  submitError?: ReactNode
 }) => {
   const [currentBatchId, setCurrentBatchId] = useState(getBatchId())
 
@@ -33,6 +43,12 @@ export const WorkspacePanelActionForm = ({
     setCurrentBatchId(newBatchId)
     toast.success('Workspace Batch ID updated')
   }
+  const handleBatchIdChange = (batchId: string) => {
+    // Persist edits so event submission picks up the user-provided value
+    setBatchId(batchId)
+    setCurrentBatchId(batchId)
+  }
+
   const isAckEvent = modEventType === MOD_EVENTS.ACKNOWLEDGE
   const isEmailEvent = modEventType === MOD_EVENTS.EMAIL
   const isTakedownEvent = modEventType === MOD_EVENTS.TAKEDOWN
@@ -41,7 +57,13 @@ export const WorkspacePanelActionForm = ({
   const isMuteEvent = modEventType === MOD_EVENTS.MUTE
   const isTagEvent = modEventType === MOD_EVENTS.TAG
   const isLabelEvent = modEventType === MOD_EVENTS.LABEL
-  const shouldShowDurationInHoursField = isMuteEvent || isLabelEvent
+  const [removeTags, setRemoveTags] = useState(false)
+  const [isScheduledTakedown, setIsScheduledTakedown] = useState(false)
+  const canBatchRequests =
+    supportsBatchedWorkspaceEvent(modEventType) &&
+    !(isTakedownEvent && isScheduledTakedown)
+  const shouldShowDurationInHoursField =
+    isMuteEvent || isLabelEvent || (isTagEvent && !removeTags)
 
   return (
     <div className="mb-4 w-1/2">
@@ -55,7 +77,10 @@ export const WorkspacePanelActionForm = ({
             MOD_EVENTS.RESOLVE_APPEAL,
             MOD_EVENTS.REVERSE_TAKEDOWN,
           ]}
-          setSelectedAction={(action) => setModEventType(action)}
+          setSelectedAction={(action) => {
+            if (action !== modEventType) setIsScheduledTakedown(false)
+            setModEventType(action)
+          }}
         />
         <ModEventDetailsPopover modEventType={modEventType} />
       </div>
@@ -65,6 +90,7 @@ export const WorkspacePanelActionForm = ({
           <EmailComposer
             replacePlaceholders={false}
             handleSubmit={handleEmailSubmit}
+            submitError={submitError}
           />
         </div>
       ) : (
@@ -97,12 +123,16 @@ export const WorkspacePanelActionForm = ({
                   action={modEventType}
                   showPermanent
                   form={WORKSPACE_FORM_ID}
+                  required={!isTagEvent}
+                  defaultValue={isTagEvent ? 0 : undefined}
                   labelText={
                     isMuteEvent
                       ? 'Mute duration'
                       : isLabelEvent
-                      ? 'Label duration'
-                      : ''
+                        ? 'Label duration'
+                        : isTagEvent
+                          ? 'Tag duration'
+                          : ''
                   }
                 />
               </FormLabel>
@@ -115,7 +145,10 @@ export const WorkspacePanelActionForm = ({
                 <ActionPolicySelector name="policies" />
               </div>
               <div className="mt-2 flex flex-row gap-2">
-                <TakedownScheduleSelector form={WORKSPACE_FORM_ID} />
+                <TakedownScheduleSelector
+                  form={WORKSPACE_FORM_ID}
+                  onScheduledChange={setIsScheduledTakedown}
+                />
               </div>
             </div>
           )}
@@ -158,6 +191,10 @@ export const WorkspacePanelActionForm = ({
                 name="removeTags"
                 className="my-3 flex items-center"
                 form={WORKSPACE_FORM_ID}
+                checked={removeTags}
+                onChange={(e) =>
+                  setRemoveTags((e.target as HTMLInputElement).checked)
+                }
                 label="Remove selected tags from the subjects"
               />
             </FormLabel>
@@ -192,9 +229,16 @@ export const WorkspacePanelActionForm = ({
               form={WORKSPACE_FORM_ID}
               label={
                 <span className="leading-4">
-                  Acknowledge all open/escalated/appealed reports on subjects
-                  created by accounts that you are{' '}
+                  Close open or escalated subject reviews for subjects by
+                  accounts you are{' '}
                   {isAckEvent ? 'acknowledging' : 'taking down'}.
+                  <span className="block text-xs text-gray-500 dark:text-gray-400">
+                    Also resolves appeals on those subjects. For account actions,
+                    closes eligible reports on the account and its content across
+                    all queues and report types. Assigned or escalated reports
+                    stay open.
+                    {isAckEvent && ' Closed reports show no action taken.'}
+                  </span>
                 </span>
               }
             />
@@ -203,14 +247,30 @@ export const WorkspacePanelActionForm = ({
           <ModToolForm
             currentBatchId={currentBatchId}
             handleRegenerateBatchId={handleRegenerateBatchId}
+            onBatchIdChange={handleBatchIdChange}
           />
 
-          <div className="flex flex-row gap-2">
+          {canBatchRequests && (
+            <Checkbox
+              id="workspace-batch-requests"
+              label="Batch requests"
+              className="mb-2"
+              checked={batchRequests}
+              onChange={(e) => setBatchRequests(e.target.checked)}
+              disabled={isSubmitting}
+              title="Send actions together. Turn off to send individual requests."
+            />
+          )}
+          <div className="flex flex-row flex-wrap items-center gap-2">
             <ActionButton
               appearance="primary"
               type="submit"
               size="sm"
               form={WORKSPACE_FORM_ID}
+              disabled={
+                isSubmitting ||
+                (!!submitError && requiresNoActionCheck(modEventType))
+              }
             >
               Submit Action
             </ActionButton>
@@ -223,6 +283,7 @@ export const WorkspacePanelActionForm = ({
               Cancel
             </ActionButton>
           </div>
+          {submitError}
         </div>
       )}
     </div>

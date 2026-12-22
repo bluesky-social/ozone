@@ -4,17 +4,16 @@ import { MagnifyingGlassIcon } from '@heroicons/react/20/solid'
 import { SidebarNav } from './SidebarNav'
 import { MobileMenuProvider, MobileMenu, MobileMenuBtn } from './MobileMenu'
 import { ProfileMenu } from './ProfileMenu'
+import { OnlineModeratorsIndicator } from '../team/OnlineModeratorsIndicator'
 
 import { useCommandPaletteAsyncSearch } from './CommandPalette/useAsyncSearch'
 import { useFluentReportSearchUpdate } from '@/reports/useFluentReportSearch'
 import { useSyncedState } from '@/lib/useSyncedState'
 import Image from 'next/image'
 import { Suspense } from 'react'
-import { useColorScheme } from '@/common/useColorScheme'
 
 export function Shell({ children }: React.PropsWithChildren) {
   useCommandPaletteAsyncSearch()
-  const { theme, toggleTheme } = useColorScheme()
 
   return (
     <MobileMenuProvider>
@@ -32,12 +31,12 @@ export function Shell({ children }: React.PropsWithChildren) {
                 title="Icon from Flaticon: https://www.flaticon.com/free-icons/lifeguard-tower"
               />
             </div>
-            <SidebarNav {...{ theme, toggleTheme }} />
+            <SidebarNav />
           </div>
         </div>
 
         {/* Mobile menu */}
-        <MobileMenu toggleTheme={toggleTheme} />
+        <MobileMenu />
 
         {/* Content area */}
         <div className="flex flex-1 flex-col overflow-hidden">
@@ -64,7 +63,9 @@ export function Shell({ children }: React.PropsWithChildren) {
                     </div>
                   </form>
                 </div>
-                <div className="ml-2 flex items-center space-x-4 sm:ml-6 sm:space-x-6">
+                <div className="ml-2 flex items-center gap-6 sm:ml-6 sm:gap-6">
+                  {/* Online moderators indicator */}
+                  <OnlineModeratorsIndicator />
                   {/* Profile dropdown */}
                   <ProfileMenu />
                 </div>

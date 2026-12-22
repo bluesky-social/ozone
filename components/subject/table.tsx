@@ -3,17 +3,15 @@ import { formatDistanceToNow } from 'date-fns'
 import {
   CheckCircleIcon,
   ChevronDownIcon,
-  ChevronUpIcon,
   Bars3BottomLeftIcon,
 } from '@heroicons/react/20/solid'
 import { SubjectStatus } from '@/lib/types'
 import { LoadMoreButton } from '../common/LoadMoreButton'
-import { classNames, pluralize } from '@/lib/util'
+import { classNames } from '@/lib/util'
 import { SubjectOverview } from '../reports/SubjectOverview'
 import { Loading } from '../common/Loader'
 import { useSearchParams, usePathname, useRouter } from 'next/navigation'
 import { Fragment, HTMLAttributes } from 'react'
-import { ReviewStateIcon } from './ReviewStateMarker'
 import {
   Popover,
   Transition,
@@ -22,36 +20,26 @@ import {
 } from '@headlessui/react'
 import { ButtonGroup } from '@/common/buttons'
 import { asPredicate, ToolsOzoneModerationDefs } from '@atproto/api'
-import { StatView } from './Summary'
-import {
-  FlagIcon,
-  ShieldExclamationIcon,
-  TrashIcon,
-} from '@heroicons/react/24/solid'
+import { TrashIcon } from '@heroicons/react/24/solid'
 import { PriorityScore } from './PriorityScore'
 import { AccountStrike } from './AccountStrike'
+import { TakedownIcon } from './TakedownIcon'
+import { getSubjectStatusSortParams } from '@/lib/subject-status-sort'
 
 const useSortOrder = () => {
   const searchParams = useSearchParams()
   const pathname = usePathname()
 
-  const directionKey = 'sortDirection'
-  const fieldKey = 'sortField'
-  const sortDirection = searchParams.get(directionKey)
-  const sortField = searchParams.get(fieldKey)
+  const { sortField } = getSubjectStatusSortParams(searchParams)
 
-  function getToggleReverseOrderLink(field: string, newDirection?: string) {
+  function getSortLink(field: string) {
     const params = new URLSearchParams(searchParams)
-    // If the caller wants a specific direction, use that
-    params.set(
-      directionKey,
-      newDirection || (sortDirection === 'asc' ? 'desc' : 'asc'),
-    )
-    params.set(fieldKey, field)
+    params.set('sortDirection', 'desc')
+    params.set('sortField', field)
     return `${pathname}?${params}`
   }
 
-  return { sortDirection, sortField, getToggleReverseOrderLink }
+  return { sortField, getSortLink }
 }
 
 export function SubjectTable(
@@ -104,55 +92,15 @@ export function SubjectTable(
 
 export const SubjectSummaryColumn = ({
   accountStrike,
-  recordStats,
-  accountStats,
   priorityScore,
 }: {
   priorityScore?: number
   accountStrike?: ToolsOzoneModerationDefs.AccountStrike
-  recordStats?: ToolsOzoneModerationDefs.RecordsStats
-  accountStats?: ToolsOzoneModerationDefs.AccountStats
 }) => {
-  const { takendownCount, reportedCount, totalReports } = recordStats || {}
-  const { suspendCount } = accountStats || {}
-
   return (
     <div className="flex flex-row gap-1 items-center">
       <AccountStrike size="sm" accountStrike={accountStrike} />
       <PriorityScore size="sm" priorityScore={priorityScore || 0} />
-      {!!suspendCount && (
-        <StatView
-          appearance="danger"
-          count={suspendCount}
-          Icon={ShieldExclamationIcon}
-          title={`account suspended ${pluralize(suspendCount, 'time')}`}
-        />
-      )}
-      {!!reportedCount && (
-        <StatView
-          appearance="info"
-          count={reportedCount}
-          Icon={FlagIcon}
-          title={`${pluralize(
-            reportedCount,
-            'record',
-          )} authored by this user reported ${pluralize(
-            totalReports || 0,
-            'time',
-          )}`}
-        />
-      )}
-      {!!takendownCount && (
-        <StatView
-          appearance="danger"
-          count={takendownCount}
-          Icon={ShieldExclamationIcon}
-          title={`${pluralize(
-            takendownCount,
-            'record',
-          )} authored by this account has been taken down`}
-        />
-      )}
     </div>
   )
 }
@@ -171,11 +119,32 @@ const HostingStateIcon = ({
   ) {
     if (hosting.status === 'deleted') {
       return (
-        <TrashIcon className="text-red-500 inline-block w-6 h-6 align-text-bottom" />
+        <TrashIcon
+          title="Deleted"
+          aria-label="Deleted"
+          aria-hidden={false}
+          className="text-red-500 inline-block w-6 h-6 align-text-bottom"
+        />
       )
     }
   }
 }
+
+const SubjectIndicators = ({
+  subjectStatus,
+}: {
+  subjectStatus: SubjectStatus
+}) => (
+  <div className="flex shrink-0 items-center gap-1 empty:hidden">
+    <PriorityScore size="sm" priorityScore={subjectStatus.priorityScore || 0} />
+    <AccountStrike size="sm" accountStrike={subjectStatus.accountStrike} />
+    <TakedownIcon
+      takendown={subjectStatus.takendown}
+      className="h-5 w-5 shrink-0"
+    />
+    <HostingStateIcon hosting={subjectStatus.hosting} />
+  </div>
+)
 
 function SubjectRow({
   subjectStatus,
@@ -191,11 +160,8 @@ function SubjectRow({
   return (
     <tr {...others}>
       <td className="w-full max-w-0 py-4 pl-4 pr-3 text-sm font-medium text-gray-900 dark:text-gray-200 sm:w-auto sm:max-w-none sm:pl-6 sm:hidden">
-        <div className="flex flex-row items-center pb-1">
-          <ReviewStateIcon
-            subjectStatus={subjectStatus}
-            className="h-4 w-4 mr-1"
-          />{' '}
+        <div className="flex flex-row items-center gap-1 pb-1">
+          <SubjectIndicators subjectStatus={subjectStatus} />
           <SubjectOverview
             subject={subjectStatus.subject}
             subjectRepoHandle={subjectStatus.subjectRepoHandle}
@@ -229,23 +195,14 @@ function SubjectRow({
           )}
         </dl>
       </td>
-      <td className="hidden text-center px-3 py-4 text-sm text-gray-500 dark:text-gray-100 sm:table-cell">
-        <ReviewStateIcon subjectStatus={subjectStatus} className="h-5 w-5" />
-        <HostingStateIcon hosting={subjectStatus.hosting} />
-      </td>
       <td className="hidden px-3 py-4 text-sm text-gray-500 dark:text-gray-100 sm:table-cell">
-        <SubjectOverview
-          subject={subjectStatus.subject}
-          subjectRepoHandle={subjectStatus.subjectRepoHandle}
-        />
-      </td>
-      <td className="hidden px-3 py-4 text-sm text-gray-500 dark:text-gray-100 sm:table-cell">
-        <SubjectSummaryColumn
-          accountStrike={subjectStatus.accountStrike}
-          priorityScore={subjectStatus.priorityScore}
-          recordStats={subjectStatus.recordsStats}
-          accountStats={subjectStatus.accountStats}
-        />
+        <div className="flex flex-row items-center gap-1">
+          <SubjectIndicators subjectStatus={subjectStatus} />
+          <SubjectOverview
+            subject={subjectStatus.subject}
+            subjectRepoHandle={subjectStatus.subjectRepoHandle}
+          />
+        </div>
       </td>
       <td className="hidden px-3 py-4 text-sm text-gray-500 dark:text-gray-100 sm:table-cell max-w-sm">
         {lastReviewedAt && (
@@ -271,19 +228,17 @@ function SubjectRow({
   )
 }
 
-const ToggleSortButtonGroup = ({
-  currentSortDirection,
+const SortButtonGroup = ({
   currentSortField,
   sortField,
   title,
 }: {
-  currentSortDirection: string | null
   currentSortField: string | null
   sortField: string
   title: string
 }) => {
   const router = useRouter()
-  const { getToggleReverseOrderLink } = useSortOrder()
+  const { getSortLink } = useSortOrder()
 
   return (
     <div className="pb-2">
@@ -294,22 +249,12 @@ const ToggleSortButtonGroup = ({
         appearance="primary"
         items={[
           {
-            id: 'asc',
-            text: 'Ascending',
-            onClick: () => {
-              router.push(getToggleReverseOrderLink(sortField, 'asc'))
-            },
-            isActive:
-              currentSortField === sortField && currentSortDirection === 'asc',
-          },
-          {
             id: 'desc',
             text: 'Descending',
             onClick: () => {
-              router.push(getToggleReverseOrderLink(sortField, 'desc'))
+              router.push(getSortLink(sortField))
             },
-            isActive:
-              currentSortField === sortField && currentSortDirection === 'desc',
+            isActive: currentSortField === sortField,
           },
         ]}
       />
@@ -317,27 +262,19 @@ const ToggleSortButtonGroup = ({
   )
 }
 
-const SummaryColumnHeader = () => {
-  const { sortDirection, sortField } = useSortOrder()
-  const hasSort =
-    sortField &&
-    ['reportedRecordsCount', 'takendownRecordsCount', 'priorityScore'].includes(
-      sortField,
-    )
+const SubjectColumnHeader = () => {
+  const { sortField } = useSortOrder()
+  const hasSort = sortField === 'priorityScore'
 
   return (
     <Popover className="relative">
       <PopoverButton
-        className=" flex flex-row items-center gap-1"
+        className="flex flex-row items-center gap-1"
         type="button"
       >
-        Summary
+        Subject
         {hasSort ? (
-          sortDirection === 'asc' ? (
-            <ChevronUpIcon className="h-4 w-4" />
-          ) : (
-            <ChevronDownIcon className="h-4 w-4" />
-          )
+          <ChevronDownIcon className="h-4 w-4" />
         ) : (
           <Bars3BottomLeftIcon className="h-4 w-4" />
         )}
@@ -354,20 +291,7 @@ const SummaryColumnHeader = () => {
       >
         <PopoverPanel className="absolute z-10 rounded p-4">
           <div className="flex-auto w-auto rounded bg-white dark:bg-slate-800 p-4 text-sm leading-6 shadow-lg dark:shadow-slate-900 ring-1 ring-gray-900/5">
-            <ToggleSortButtonGroup
-              title="Reported records count"
-              currentSortDirection={sortDirection}
-              sortField="reportedRecordsCount"
-              currentSortField={sortField}
-            />
-            <ToggleSortButtonGroup
-              title="Takendown records count"
-              currentSortDirection={sortDirection}
-              sortField="takendownRecordsCount"
-              currentSortField={sortField}
-            />
-            <ToggleSortButtonGroup
-              currentSortDirection={sortDirection}
+            <SortButtonGroup
               currentSortField={sortField}
               sortField="priorityScore"
               title="Priority score"
@@ -380,7 +304,7 @@ const SummaryColumnHeader = () => {
 }
 
 function SubjectRowHead() {
-  const { sortDirection, sortField, getToggleReverseOrderLink } = useSortOrder()
+  const { sortField, getSortLink } = useSortOrder()
 
   return (
     <tr>
@@ -392,54 +316,30 @@ function SubjectRowHead() {
       </th>
       <th
         scope="col"
-        className="hidden px-3 py-3.5 text-center text-sm font-semibold text-gray-900 dark:text-gray-200 sm:table-cell"
+        className="hidden px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200 sm:table-cell"
       >
-        Status
+        <SubjectColumnHeader />
       </th>
       <th
         scope="col"
         className="hidden px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200 sm:table-cell"
       >
-        Subject
-      </th>
-      <th
-        scope="col"
-        className="hidden px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200 sm:table-cell"
-      >
-        <SummaryColumnHeader />
-      </th>
-      <th
-        scope="col"
-        className="hidden px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200 sm:table-cell"
-      >
-        <Link
-          prefetch={false}
-          href={getToggleReverseOrderLink('lastReviewedAt')}
-        >
+        <Link prefetch={false} href={getSortLink('lastReviewedAt')}>
           Last Reviewed/Note
-          {sortField === 'lastReviewedAt' &&
-            (sortDirection === 'asc' ? (
-              <ChevronUpIcon className="h-4 w-4 inline-block align-text-bottom" />
-            ) : (
-              <ChevronDownIcon className="h-4 w-4 inline-block align-text-bottom" />
-            ))}
+          {sortField === 'lastReviewedAt' && (
+            <ChevronDownIcon className="h-4 w-4 inline-block align-text-bottom" />
+          )}
         </Link>
       </th>
       <th
         scope="col"
         className="hidden px-3 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-200 sm:table-cell"
       >
-        <Link
-          prefetch={false}
-          href={getToggleReverseOrderLink('lastReportedAt')}
-        >
+        <Link prefetch={false} href={getSortLink('lastReportedAt')}>
           Last Reported
-          {sortField === 'lastReportedAt' &&
-            (sortDirection === 'asc' ? (
-              <ChevronUpIcon className="h-4 w-4 inline-block align-text-bottom" />
-            ) : (
-              <ChevronDownIcon className="h-4 w-4 inline-block align-text-bottom" />
-            ))}
+          {sortField === 'lastReportedAt' && (
+            <ChevronDownIcon className="h-4 w-4 inline-block align-text-bottom" />
+          )}
         </Link>
       </th>
     </tr>
@@ -455,7 +355,7 @@ function EmptyRows({
 }) {
   return (
     <tr>
-      <td colSpan={6} className="text-center">
+      <td colSpan={3} className="text-center">
         {isInitialLoading ? (
           <>
             <Loading />

@@ -1,4 +1,13 @@
-import { AppBskyEmbedRecord, ChatBskyConvoDefs } from '@atproto/api'
+import {
+  AppBskyEmbedRecord,
+  ChatBskyConvoDefs,
+  asPredicate,
+} from '@atproto/api'
+
+const isMessageView = asPredicate(ChatBskyConvoDefs.validateMessageView)
+const isDeletedMessageView = asPredicate(
+  ChatBskyConvoDefs.validateDeletedMessageView,
+)
 import { ChevronDownIcon, ChevronUpIcon } from '@heroicons/react/24/solid'
 import { useQuery } from '@tanstack/react-query'
 import { ComponentProps, useState } from 'react'
@@ -7,7 +16,14 @@ import { Alert } from '@/common/Alert'
 import { RecordEmbedView } from '@/common/posts/PostsFeed'
 import { useLabelerAgent } from '@/shell/ConfigurationContext'
 
-const useMessageContext = ({ messageId, did }) => {
+type MessageContextSubject = Pick<
+  ChatBskyConvoDefs.MessageRef,
+  'did' | 'messageId'
+>
+
+const useMessageContext = ({
+  messageId,
+}: Pick<MessageContextSubject, 'messageId'>) => {
   const labelerAgent = useLabelerAgent()
 
   return useQuery({
@@ -30,7 +46,7 @@ export const MessageContext = ({
   subject,
   ...rest
 }: {
-  subject: ChatBskyConvoDefs.MessageRef
+  subject: MessageContextSubject
 } & ComponentProps<'div'>) => {
   const { data: messages, error, isLoading } = useMessageContext(subject)
   const [showMessageContext, setShowMessageContext] = useState(true)
@@ -73,7 +89,7 @@ export const MessageContext = ({
       </button>
       {showMessageContext &&
         messages?.map((message, i) => {
-          if (ChatBskyConvoDefs.isDeletedMessageView(message)) {
+          if (isDeletedMessageView(message)) {
             return (
               <div key={message.id} className="pt-2">
                 <MessageSenderInfo {...{ message, subject }} />
@@ -83,7 +99,7 @@ export const MessageContext = ({
               </div>
             )
           }
-          if (ChatBskyConvoDefs.isMessageView(message)) {
+          if (isMessageView(message)) {
             let embedView: React.ReactNode = null
             const texts = [
               message.text,
@@ -123,7 +139,7 @@ const MessageSenderInfo = ({
   message,
   subject,
 }: {
-  subject: ChatBskyConvoDefs.MessageRef
+  subject: MessageContextSubject
   message: ChatBskyConvoDefs.MessageView | ChatBskyConvoDefs.DeletedMessageView
 }) => (
   <p>

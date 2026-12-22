@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:24.22.1-alpine3.23 AS build
 
 WORKDIR /usr/src/ozone
 
@@ -16,7 +16,7 @@ RUN yarn
 
 # final stage
 
-FROM node:20-alpine
+FROM node:24.22.1-alpine3.23
 
 RUN apk add --update dumb-init
 ENV TZ=Etc/UTC

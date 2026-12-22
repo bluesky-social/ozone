@@ -12,6 +12,7 @@ import {
 import { isSelfLabel } from '@/common/labels/util'
 import { FullScreenActionPanel } from '@/common/FullScreenActionPanel'
 import { PreviewCard } from '@/common/PreviewCard'
+import { VideoTimestampProvider } from '@/common/video/TimestampContext'
 import { createBreakpoint } from 'react-use'
 import {
   ArrowLeftIcon,
@@ -39,9 +40,11 @@ import { LastReviewedTimestamp } from '@/subject/LastReviewedTimestamp'
 import { RecordAuthorStatus } from '@/subject/RecordAuthorStatus'
 import { SubjectTag } from 'components/tags/SubjectTag'
 import { HighProfileWarning } from '@/repositories/HighProfileWarning'
+import { ConversationSubjectWarning } from '@/dms/ConversationSubjectWarning'
 import { EmailComposer, EmailComposerFields } from 'components/email/Composer'
 import { PriorityScore } from '@/subject/PriorityScore'
 import { Alert } from '@/common/Alert'
+import { NoActionWarning } from '@/subject/NoActionWarning'
 import { TextWithLinks } from '@/common/TextWithLinks'
 import { VerificationActionButton } from 'components/verification/ActionButton'
 import { AgeAssuranceBadge } from '@/mod-event/AgeAssuranceStateBadge'
@@ -148,16 +151,24 @@ function Form(
     onFormSubmit,
     record,
     isSubjectDid,
+    isAccountAction,
+    isMessageSubject,
+    messageAccountAction,
     profile,
     subjectStatus,
+    owningAccountHasNoAction,
     selectedSeverityLevelName,
     canManageChat,
     currentLabels,
     allLabels,
+    messageLabelsUnavailable,
+    isFetchingSubject,
     repo,
     modEventType,
     shouldShowDurationInHoursField,
     isLabelEvent,
+    areLabelsLoading,
+    areAccountActionsLoading,
     isMuteEvent,
     isTakedownEvent,
     isPriorityScoreEvent,
@@ -181,11 +192,13 @@ function Form(
     selectedPolicyName,
     moveToNextSubjectRef,
     durationSelectorRef,
+    messageTakedownDurationProps,
     submitButton,
     submitAndGoNext,
     handleEmailSubmit,
     handlePolicySelect,
     handleSeverityLevelSelect,
+    handleManualSeverityLevelSelect,
     targetServices,
     setTargetServices,
     config,
@@ -201,6 +214,9 @@ function Form(
     emailSubjectField,
     selectedAgeAssuranceState,
     setSelectedAgeAssuranceState,
+    showRecordAgeWarning,
+    recordAgeWarningText,
+    preferredSeverityLevelName,
   } = useQuickAction({
     onCancel,
     onSubmit,
@@ -217,7 +233,7 @@ function Form(
   }
 
   return (
-    <>
+    <VideoTimestampProvider>
       {/* The inline styling is not ideal but there's no easy way to set calc() values in tailwind  */}
       {/* We are basically telling the browser to leave 180px at the bottom of the container to make room for navigation arrows and use the remaining vertical space for the main content where scrolling will be allowed if content overflows */}
       {/* @ts-ignore */}
@@ -272,6 +288,7 @@ function Form(
                   </datalist>
                 </FormLabel>
               </div>
+              {owningAccountHasNoAction && <NoActionWarning />}
               {/* PREVIEWS */}
               <div className="max-w-xl">
                 <PreviewCard
@@ -280,7 +297,6 @@ function Form(
                   isAuthorTakendown={
                     !!record?.repo.moderation.subjectStatus?.takendown
                   }
-                  className="border-2 border-dashed border-gray-300"
                 >
                   {!isSubjectDid && record?.repo && (
                     <div className="-ml-1 my-2">
@@ -354,7 +370,13 @@ function Form(
                   className="flex flex-row items-center gap-2"
                 >
                   <LabelList className="-ml-1 -mt-1 flex-wrap">
-                    {!currentLabels.length && (
+                    {messageLabelsUnavailable ? (
+                      <span>
+                        {isFetchingSubject
+                          ? 'Loading labels...'
+                          : 'Could not load message labels'}
+                      </span>
+                    ) : !currentLabels.length && (
                       <LabelListEmpty className="ml-1" />
                     )}
                     {allLabels.map((label) => {
@@ -424,8 +446,6 @@ function Form(
                     subject={subject}
                     stats={{
                       accountStrike: subjectStatus?.accountStrike || strikeData,
-                      accountStats: subjectStatus?.accountStats,
-                      recordsStats: subjectStatus?.recordsStats,
                     }}
                   />
                 </>
@@ -436,6 +456,11 @@ function Form(
                       <HighProfileWarning profile={profile} />
                     </div>
                   )}
+                  <ConversationSubjectWarning
+                    subject={subject}
+                    setSubject={setSubject}
+                    className="mb-2"
+                  />
                   {!!strikeDataError &&
                     (isTakedownEvent ||
                       isEmailEvent ||
@@ -468,7 +493,10 @@ function Form(
                       hasBlobs={!!record?.blobs?.length}
                       setSelectedAction={(action) => setModEventType(action)}
                     />
-                    <ModEventDetailsPopover modEventType={modEventType} />
+                    <ModEventDetailsPopover
+                      modEventType={modEventType}
+                      isMessage={isMessageSubject && !isAccountAction}
+                    />
                     {isSubjectDid && profile && (
                       <VerificationActionButton
                         did={subject}
@@ -476,12 +504,34 @@ function Form(
                       />
                     )}
                   </div>
+                  {messageAccountAction && (
+                    <div className="mt-3 space-y-2">
+                      <Alert
+                        type="warning"
+                        showIcon
+                        title="Account action"
+                        body={messageAccountAction}
+                      />
+                      <Checkbox
+                        id="messageApplyToAccount"
+                        checked
+                        disabled
+                        label="Apply action to account"
+                      />
+                    </div>
+                  )}
                   {isTakedownEvent && (
                     <PolicySeveritySelector
                       defaultPolicy={selectedPolicyName}
                       policyDetails={policyDetails}
                       handlePolicySelect={handlePolicySelect}
                       handleSeverityLevelSelect={handleSeverityLevelSelect}
+                      preferredDefaultSeverityLevel={
+                        preferredSeverityLevelName
+                      }
+                      onSeverityLevelUserSelect={
+                        handleManualSeverityLevelSelect
+                      }
                       severityLevelStrikeCount={severityLevelStrikeCount}
                       defaultSeverityLevel={selectedSeverityLevelName}
                       currentStrikes={currentStrikes}
@@ -489,45 +539,55 @@ function Form(
                       variant="takedown"
                       targetServices={targetServices}
                       setTargetServices={setTargetServices}
-                      isSubjectDid={isSubjectDid}
+                      isAccountAction={isAccountAction}
                     />
                   )}
 
+                  {isPriorityScoreEvent && (
+                    <FormLabel
+                      label=""
+                      className="mt-2 w-1/2"
+                      htmlFor="priorityScore"
+                    >
+                      <Input
+                        type="number"
+                        id="priorityScore"
+                        name="priorityScore"
+                        className="block w-full"
+                        placeholder="Score between 0-100"
+                        autoFocus
+                        min={0}
+                        max={100}
+                        step={1}
+                        required
+                      />
+                    </FormLabel>
+                  )}
+                  
                   {shouldShowDurationInHoursField && (
                     <div className="flex flex-row gap-2">
-                      {isPriorityScoreEvent && (
-                        <FormLabel
-                          label=""
-                          className="mt-2 w-1/2"
-                          htmlFor="priorityScore"
-                        >
-                          <Input
-                            type="number"
-                            id="priorityScore"
-                            name="priorityScore"
-                            className="block w-full"
-                            placeholder="Score between 0-100"
-                            autoFocus
-                            min={0}
-                            max={100}
-                            step={1}
-                            required
-                          />
-                        </FormLabel>
-                      )}
                       <FormLabel
                         label=""
                         htmlFor="durationInHours"
                         className={`mb-1 mt-2`}
                       >
                         <ActionDurationSelector
+                          key={
+                            messageTakedownDurationProps && 'message-takedown'
+                          }
                           ref={durationSelectorRef}
                           action={modEventType}
-                          required={isLabelEvent ? false : true}
+                          required={isLabelEvent || isTagEvent ? false : true}
                           showPermanent={!isMuteEvent}
-                          defaultValue={!isMuteEvent ? 0 : 6}
+                          defaultValue={isMuteEvent ? 6 : 0}
+                          {...messageTakedownDurationProps}
                           onChange={(e) => {
-                            if (e.target.value === '0' && isTakedownEvent) {
+                            messageTakedownDurationProps?.onChange(e)
+                            if (
+                              e.target.value === '0' &&
+                              isTakedownEvent &&
+                              isSubjectDid
+                            ) {
                               // When permanent takedown is selected, auto check ack all checkbox
                               const ackAllCheckbox =
                                 document.querySelector<HTMLInputElement>(
@@ -542,10 +602,12 @@ function Form(
                             isMuteEvent
                               ? 'Mute duration'
                               : isLabelEvent
-                              ? 'Label duration'
-                              : isPriorityScoreEvent
-                              ? 'Score duration'
-                              : ''
+                                ? 'Label duration'
+                                : isTagEvent
+                                  ? 'Tag duration'
+                                  : isPriorityScoreEvent
+                                    ? 'Score duration'
+                                    : ''
                           }
                         />
                       </FormLabel>
@@ -607,7 +669,13 @@ function Form(
 
                   {isLabelEvent && (
                     <div className="mt-2">
+                      {areLabelsLoading && <p>Refreshing labels...</p>}
                       <LabelSelector
+                        key={JSON.stringify([
+                          subject,
+                          currentLabels,
+                          allLabels.map(({ src, val }) => [src, val]),
+                        ])}
                         id="labels"
                         name="labels"
                         form={FORM_ID}
@@ -648,7 +716,7 @@ function Form(
                       selectedSeverityLevel={selectedSeverityLevelName}
                       defaultSeverityLevel={selectedSeverityLevelName}
                       defaultPolicy={selectedPolicyName}
-                      isSubjectDid={isSubjectDid}
+                      isAccountAction={isAccountAction}
                       variant={isEmailEvent ? 'email' : 'reverse-takedown'}
                     />
                   )}
@@ -732,8 +800,11 @@ function Form(
                       label={
                         <span className="leading-4">
                           {isEscalated
-                            ? `De-escalate the subject and acknowledge all open reports after this action`
-                            : `Acknowledge all open reports after this action`}
+                            ? `De-escalate the subject and close its review after this action`
+                            : `Close this subject's review after this action`}
+                          <span className="block text-xs text-gray-500 dark:text-gray-400">
+                            Reports in queues remain open.
+                          </span>
                         </span>
                       }
                     />
@@ -747,8 +818,15 @@ function Form(
                       className="mb-3 flex items-center leading-3"
                       label={
                         <span className="leading-4">
-                          Acknowledge all open/escalated/appealed reports on
-                          subjects created by this user
+                          Close open or escalated subject reviews for content
+                          created by this account.
+                          <span className="block text-xs text-gray-500 dark:text-gray-400">
+                            Also resolves appeals and closes eligible reports on
+                            this account and its content across all queues and
+                            report types. Assigned or escalated reports stay open.
+                            {isAckEvent &&
+                              ' Closed reports show no action taken.'}
+                          </span>
                         </span>
                       }
                     />
@@ -763,7 +841,10 @@ function Form(
                       className="mb-3 flex items-center leading-3"
                       label={
                         <span className="leading-4">
-                          Resolve appeal from the user
+                          Resolve this subject&apos;s appeal
+                          <span className="block text-xs text-gray-500 dark:text-gray-400">
+                            Appeal reports in queues remain open.
+                          </span>
                         </span>
                       }
                     />
@@ -775,6 +856,16 @@ function Form(
                     </div>
                   )}
 
+                  {showRecordAgeWarning && (
+                    <div className="my-2">
+                      <Alert
+                        showIcon
+                        type="warning"
+                        title="Record age notice"
+                        body={recordAgeWarningText}
+                      />
+                    </div>
+                  )}
                   {!isEmailEvent && (
                     <div className="mt-auto flex flex-row justify-between">
                       <div>
@@ -796,14 +887,22 @@ function Form(
                         <ButtonPrimary
                           ref={submitButton}
                           type="submit"
-                          disabled={submission.isSubmitting}
+                          disabled={
+                            submission.isSubmitting ||
+                            areLabelsLoading ||
+                            areAccountActionsLoading
+                          }
                           className="mx-1 px-2 sm:px-4"
                         >
                           <span className="text-sm sm:text-base">(S)ubmit</span>
                         </ButtonPrimary>
                         <ButtonPrimary
                           type="button"
-                          disabled={submission.isSubmitting}
+                          disabled={
+                            submission.isSubmitting ||
+                            areLabelsLoading ||
+                            areAccountActionsLoading
+                          }
                           onClick={submitAndGoNext}
                           className="px-2 sm:px-4"
                         >
@@ -830,8 +929,6 @@ function Form(
             <ModEventList
               stats={{
                 accountStrike: subjectStatus?.accountStrike || strikeData,
-                accountStats: subjectStatus?.accountStats,
-                recordsStats: subjectStatus?.recordsStats,
               }}
               subject={subject}
             />
@@ -857,6 +954,6 @@ function Form(
           </ButtonSecondary>
         </div>
       )}
-    </>
+    </VideoTimestampProvider>
   )
 }

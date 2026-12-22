@@ -1,4 +1,6 @@
-export const API_URL = 'http://localhost:2583'
+// Keep mocked API requests on the app origin, matching the fixture service URLs.
+// This avoids cross-origin preflights to a port with no backend in CI.
+export const API_URL = 'http://127.0.0.1:3000'
 export const SERVER_URL = `${API_URL}/xrpc`
 export const PLC_URL = 'https://plc.directory'
 export const HANDLE_RESOLVER_URL = 'https://api.bsky.app/xrpc'
@@ -143,3 +145,47 @@ export const mockPolicyListResponse = (response: Record<string, any>) =>
       response,
     )
     .as('mockPolicyListResponse')
+
+export const mockListQueuesResponse = (response: {
+  statusCode: number
+  body: Record<string, any>
+}) =>
+  cy
+    .intercept('GET', `${SERVER_URL}/tools.ozone.queue.listQueues*`, response)
+    .as('mockListQueuesResponse')
+
+export const mockCreateQueueResponse = (response: {
+  statusCode: number
+  body: Record<string, any>
+}) =>
+  cy
+    .intercept('POST', `${SERVER_URL}/tools.ozone.queue.createQueue`, response)
+    .as('mockCreateQueueResponse')
+
+export const mockUpdateQueueResponse = (response: {
+  statusCode: number
+  body: Record<string, any>
+}) =>
+  cy
+    .intercept('POST', `${SERVER_URL}/tools.ozone.queue.updateQueue`, response)
+    .as('mockUpdateQueueResponse')
+
+export const mockDeleteQueueResponse = (response: {
+  statusCode: number
+  body: Record<string, any>
+}) =>
+  cy
+    .intercept('POST', `${SERVER_URL}/tools.ozone.queue.deleteQueue`, response)
+    .as('mockDeleteQueueResponse')
+
+export const mockQueueGetAssignmentsResponse = (response: {
+  statusCode: number
+  body: Record<string, any>
+}) =>
+  cy
+    .intercept(
+      'GET',
+      `${SERVER_URL}/tools.ozone.queue.getAssignments*`,
+      response,
+    )
+    .as('mockQueueGetAssignmentsResponse')

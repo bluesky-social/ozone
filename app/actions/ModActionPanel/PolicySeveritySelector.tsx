@@ -20,10 +20,12 @@ type PolicySeveritySelectorProps = {
   } | null
   handlePolicySelect: (policyName: string) => void
   handleSeverityLevelSelect: (levelName: string) => void
+  onSeverityLevelUserSelect?: () => void
 
   // Optional props for REVERSE_TAKEDOWN auto-selection
   defaultPolicy?: string
   defaultSeverityLevel?: string
+  preferredDefaultSeverityLevel?: string
 
   // Optional props for strike display
   severityLevelStrikeCount: number | null
@@ -34,7 +36,8 @@ type PolicySeveritySelectorProps = {
   setTargetServices?: (services: TakedownTargetService[]) => void
   selectedSeverityLevel?: string
   severityLevelSetting?: SeverityLevelListSetting
-  isSubjectDid?: boolean
+  isAccountAction?: boolean
+  recommendedPolicies?: string[]
 
   // Variant-specific behavior
   variant?: 'takedown' | 'email' | 'reverse-takedown'
@@ -44,15 +47,18 @@ export function PolicySeveritySelector({
   policyDetails,
   handlePolicySelect,
   handleSeverityLevelSelect,
+  onSeverityLevelUserSelect,
   defaultPolicy,
   defaultSeverityLevel,
+  preferredDefaultSeverityLevel,
   severityLevelStrikeCount,
   currentStrikes = 0,
   actionRecommendation,
   targetServices = ['appview', 'pds'],
   setTargetServices,
   variant = 'takedown',
-  isSubjectDid,
+  isAccountAction,
+  recommendedPolicies,
 }: PolicySeveritySelectorProps) {
   const isReverseTakedown = variant === 'reverse-takedown'
   const showFullRecommendation = variant === 'takedown' || variant === 'email'
@@ -60,7 +66,7 @@ export function PolicySeveritySelector({
   const shouldShowTargetServices =
     !!setTargetServices &&
     variant === 'takedown' &&
-    (isSubjectDid ||
+    (isAccountAction ||
       !!actionRecommendation?.recommendedDuration ||
       actionRecommendation?.isPermanent)
 
@@ -71,6 +77,7 @@ export function PolicySeveritySelector({
           name="policies"
           defaultPolicy={defaultPolicy}
           onSelect={handlePolicySelect}
+          recommendedPolicies={recommendedPolicies}
         />
       </div>
       {policyDetails && (
@@ -78,8 +85,10 @@ export function PolicySeveritySelector({
           <ActionSeverityLevelSelector
             name="severityLevel"
             defaultSeverityLevel={defaultSeverityLevel}
+            preferredDefaultSeverityLevel={preferredDefaultSeverityLevel}
             policySeverityLevels={policyDetails.severityLevels}
             onSelect={handleSeverityLevelSelect}
+            onUserSelect={onSeverityLevelUserSelect}
           />
           {severityLevelStrikeCount !== null && (
             <input

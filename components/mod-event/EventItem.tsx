@@ -29,8 +29,12 @@ import { ModToolInfo } from './ModToolInfo'
 import { AgeAssuranceBadge } from './AgeAssuranceStateBadge'
 import { CopyButton } from '@/common/CopyButton'
 
-import { useState, type JSX } from 'react'
+import { useState, type JSX, type ReactNode } from 'react'
 import { UserAgent } from '@/common/UserAgent'
+import {
+  getVideoTimestampSeconds,
+  ReportedVideoTimestamp,
+} from '@/reports/ReportedVideoTimestamp'
 
 const LinkToAuthor = ({
   creatorHandle,
@@ -384,8 +388,14 @@ const Report = ({
         </div>
       </div>
       {modEvent.event.comment && (
-        <TextWithLinks text={modEvent.event.comment} />
+        <TextWithLinks
+          text={modEvent.event.comment}
+          className="[overflow-wrap:anywhere]"
+        />
       )}
+      <ReportedVideoTimestamp
+        seconds={getVideoTimestampSeconds(modEvent.modTool)}
+      />
 
       {ChatBskyConvoDefs.isMessageRef(modEvent.subject) && (
         <MessageContext className="mt-3" subject={modEvent.subject} />
@@ -506,7 +516,7 @@ const TakedownOrMute = ({
         </p>
       )}
       {modEvent.event.comment ? (
-        <p className="pb-1">{`${modEvent.event.comment}`}</p>
+        <p className="pb-1 whitespace-pre-wrap">{`${modEvent.event.comment}`}</p>
       ) : null}
 
       {ToolsOzoneModerationDefs.isModEventTakedown(modEvent.event) && (
@@ -620,16 +630,35 @@ const Tag = ({
 }: {
   modEvent: ModEventType<ToolsOzoneModerationDefs.ModEventTag>
 }) => {
+  const durationInHours: number | undefined = modEvent.event.durationInHours
+  const hasAdds = modEvent.event.add.length > 0
+  let expiresAt: Date | null = null
+  if (durationInHours && hasAdds) {
+    const d = new Date(modEvent.createdAt)
+    d.setHours(d.getHours() + Number(durationInHours))
+    expiresAt = d
+  }
   return (
     <>
-      <p>
+      <div className="flex justify-between text-gray-500">
         <span>
           By{' '}
           {modEvent.creatorHandle
             ? `@${modEvent.creatorHandle}`
             : modEvent.createdBy}
         </span>
-      </p>{' '}
+        {!!durationInHours && hasAdds && (
+          <span className="bg-gray-100 text-gray-800 inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium">
+            {formatSuspensionDuration(durationInHours)}
+          </span>
+        )}
+      </div>
+      {expiresAt && (
+        <p className="mt-1 flex flex-row items-center">
+          <ClockIcon className="h-3 w-3 inline-block mr-1" />
+          Until {dateFormatter.format(expiresAt)}
+        </p>
+      )}
       {modEvent.event.comment ? (
         <p className="pb-1">{`${modEvent.event.comment}`}</p>
       ) : null}
@@ -837,11 +866,15 @@ export const ModEventItem = ({
   showContentDetails,
   showContentAuthor,
   showContentPreview,
+  useUtc,
+  context,
 }: {
   modEvent: ModEventViewWithDetails
   showContentDetails: boolean
   showContentAuthor: boolean
   showContentPreview: boolean
+  useUtc?: boolean
+  context?: ReactNode
 }) => {
   let eventItem: JSX.Element = (
     <p>
@@ -1013,7 +1046,9 @@ export const ModEventItem = ({
 
   return (
     <div className="mt-4">
-      <ItemTitle {...{ modEvent, showContentDetails, showContentAuthor }} />
+      <ItemTitle
+        {...{ modEvent, showContentDetails, showContentAuthor, useUtc, context }}
+      />
       <Card>
         {eventItem}
         {modEvent.modTool && <ModToolInfo modTool={modEvent.modTool} />}

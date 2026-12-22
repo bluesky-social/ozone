@@ -4,7 +4,7 @@ import {
   LockClosedIcon,
 } from '@heroicons/react/24/solid'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { toast } from 'react-toastify'
 import Link from 'next/link'
 
@@ -19,14 +19,22 @@ import { ToolsOzoneCommunicationDefs } from '@atproto/api'
 import { MOD_EVENTS } from '@/mod-event/constants'
 import { compileTemplateContent } from '@/email/helpers'
 import { executeBatchedOperation, pluralize } from '@/lib/util'
-import { getBatchId, regenerateBatchId } from '@/lib/batchId'
+import { getBatchId, regenerateBatchId, setBatchId } from '@/lib/batchId'
 import {
   ActionPanelNames,
   hydrateModToolInfo,
 } from '@/mod-event/helpers/emitEvent'
 import { ModToolForm } from '@/workspace/ModToolForm'
 
-const useRevokeCredentialsMutation = () => {
+type Account = { did: string; handle: string }
+type Accounts = Account[] | (() => Account[])
+
+const describeAccounts = (accounts: Account[]) =>
+  accounts.length === 1 ? `@${accounts[0].handle}` : `${accounts.length} accounts`
+
+const useRevokeCredentialsMutation = (
+  validateSubjects?: (subjects: string[]) => Promise<void>,
+) => {
   const labelerAgent = useLabelerAgent()
   return useMutation({
     mutationFn: async ({
@@ -36,15 +44,14 @@ const useRevokeCredentialsMutation = () => {
       comment,
       externalUrl,
     }: {
-      accounts: Array<{
-        did: string
-        handle: string
-      }>
+      accounts: Account[]
       emailTemplate?: ToolsOzoneCommunicationDefs.TemplateView
       batchId?: string
       comment?: string
       externalUrl?: string
     }) => {
+      await validateSubjects?.(accounts.map(({ did }) => did))
+
       let emailContent: string
       if (emailTemplate) {
         const [{ remark }, { default: remarkHtml }] = await Promise.all([
@@ -167,8 +174,10 @@ const useRevokeCredentialsMutation = () => {
 }
 
 // keeping data management with outside deps together here to help test component separately (mutations, data fetching)
-function useRevokeCredentialsData() {
-  const mutation = useRevokeCredentialsMutation()
+function useRevokeCredentialsData(
+  validateSubjects?: (subjects: string[]) => Promise<void>,
+) {
+  const mutation = useRevokeCredentialsMutation(validateSubjects)
   const { data: actionTemplatesSetting } = useActionCommunicationTemplates()
   const { data: communicationTemplates } = useCommunicationTemplateList({})
 
@@ -200,6 +209,12 @@ function useRevokeCredentialsState() {
     toast.success('Batch ID updated')
   }
 
+  const handleBatchIdChange = (batchId: string) => {
+    // Persist edits so other consumers of the stored batch id stay in sync
+    setBatchId(batchId)
+    setCurrentBatchId(batchId)
+  }
+
   return {
     isRevokeModalOpen,
     setIsRevokeModalOpen,
@@ -210,11 +225,12 @@ function useRevokeCredentialsState() {
     externalUrl,
     setExternalUrl,
     handleRegenerateBatchId,
+    handleBatchIdChange,
   }
 }
 
 type RevokeCredentialsFormProps = {
-  accounts: Array<{ did: string; handle: string }>
+  accounts: Accounts
   onClose?: () => void
   onSuccess?: (dids: string[]) => void
   revokeCredentials: ReturnType<typeof useRevokeCredentialsMutation>['mutate']
@@ -222,6 +238,7 @@ type RevokeCredentialsFormProps = {
   error: ReturnType<typeof useRevokeCredentialsMutation>['error']
   emailTemplate?: ToolsOzoneCommunicationDefs.TemplateView
   revokeCredentialsTemplateId?: string
+  submitError?: ReactNode
 }
 
 export const RevokeCredentialsForm = ({
@@ -233,7 +250,9 @@ export const RevokeCredentialsForm = ({
   emailTemplate,
   revokeCredentialsTemplateId,
   onSuccess,
+  submitError,
 }: RevokeCredentialsFormProps) => {
+  const [accountsToRevoke, setAccountsToRevoke] = useState<Account[]>([])
   const {
     isRevokeModalOpen,
     setIsRevokeModalOpen,
@@ -244,16 +263,30 @@ export const RevokeCredentialsForm = ({
     externalUrl,
     setExternalUrl,
     handleRegenerateBatchId,
+    handleBatchIdChange,
   } = useRevokeCredentialsState()
 
   const templateName = emailTemplate?.name
 
+  const handleRequestRevoke = () => {
+    const selectedAccounts =
+      typeof accounts === 'function' ? accounts() : accounts
+    if (!selectedAccounts.length) {
+      toast.warning('Please select at least one account to revoke credentials.')
+      return
+    }
+    setAccountsToRevoke(selectedAccounts)
+    setIsRevokeModalOpen(true)
+  }
+
   const handleRevokeCredentials = () => {
+    if (!accountsToRevoke.length) return
+
     revokeCredentials(
       {
         comment,
         externalUrl,
-        accounts,
+        accounts: accountsToRevoke,
         emailTemplate,
         batchId: shouldShowBatchId ? currentBatchId : undefined,
       },
@@ -269,11 +302,11 @@ export const RevokeCredentialsForm = ({
     )
   }
 
-  const shouldShowBatchId = accounts.length > 1
+  const shouldShowBatchId = typeof accounts === 'function' || accounts.length > 1
   const accountText =
-    accounts.length === 1
-      ? `@${accounts[0].handle}`
-      : `${accounts.length} accounts`
+    typeof accounts === 'function'
+      ? 'the selected accounts'
+      : describeAccounts(accounts)
 
   return (
     <div>
@@ -285,7 +318,7 @@ export const RevokeCredentialsForm = ({
         revoke all app passwords and force password reset for {accountText}.
       </p>
 
-      <FormLabel label="Reason (optional)" htmlFor="comment" className="mb-3">
+      <FormLabel label="Reason" htmlFor="comment" className="mb-3" required>
         <Input
           autoFocus
           type="text"
@@ -294,6 +327,7 @@ export const RevokeCredentialsForm = ({
           className="block w-full"
           onChange={(e) => setComment(e.target.value)}
           placeholder="Account was compromised/User contacted support etc."
+          required
         />
       </FormLabel>
 
@@ -343,18 +377,20 @@ export const RevokeCredentialsForm = ({
           setExternalUrl={setExternalUrl}
           currentBatchId={currentBatchId}
           handleRegenerateBatchId={handleRegenerateBatchId}
+          onBatchIdChange={handleBatchIdChange}
         />
       )}
 
       <ActionButton
         appearance="primary"
         size="sm"
-        onClick={() => setIsRevokeModalOpen(true)}
-        disabled={isLoading}
+        onClick={handleRequestRevoke}
+        disabled={!!submitError || isLoading || !comment.trim()}
       >
         <LockClosedIcon className="h-3 w-3 mr-1" />
         {isLoading ? 'Revoking...' : 'Revoke Credentials'}
       </ActionButton>
+      {submitError}
 
       <ConfirmationModal
         isOpen={isRevokeModalOpen}
@@ -363,15 +399,17 @@ export const RevokeCredentialsForm = ({
         description={
           <>
             {"You're"} about to revoke all active session tokens and app
-            passwords for {accountText}. This will force{' '}
-            {accounts.length === 1 ? 'the user' : 'these users'} to sign in
+            passwords for {describeAccounts(accountsToRevoke)}. This will force{' '}
+            {accountsToRevoke.length === 1 ? 'the user' : 'these users'} to sign in
             again on all devices and applications.
           </>
         }
         confirmButtonText={
           isLoading ? 'Revoking...' : 'Yes, Revoke Credentials'
         }
-        confirmButtonDisabled={isLoading}
+        confirmButtonDisabled={
+          !!submitError || isLoading || !accountsToRevoke.length
+        }
         onConfirm={handleRevokeCredentials}
         error={error?.message}
       />
@@ -380,13 +418,18 @@ export const RevokeCredentialsForm = ({
 }
 
 // wrappercomponent that combines external dependencies and pure component
-export const RevokeCredentials = (props: {
-  accounts: Array<{ did: string; handle: string }>
+export const RevokeCredentials = ({
+  validateSubjects,
+  ...props
+}: {
+  accounts: Accounts
   onClose?: () => void
   onSuccess?: (dids: string[]) => void
+  validateSubjects?: (subjects: string[]) => Promise<void>
+  submitError?: ReactNode
 }) => {
   const { mutation, emailTemplate, revokeCredentialsTemplateId } =
-    useRevokeCredentialsData()
+    useRevokeCredentialsData(validateSubjects)
 
   return (
     <RevokeCredentialsForm

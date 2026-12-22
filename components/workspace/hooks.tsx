@@ -5,23 +5,32 @@ import {
   processFileForWorkspaceImport,
 } from '@/lib/csv'
 import { getLocalStorageData, setLocalStorageData } from '@/lib/local-storage'
-import { buildBlueSkyAppUrl, isNonNullable, pluralize } from '@/lib/util'
-import { regenerateBatchId } from '@/lib/batchId'
-import { useServerConfig } from '@/shell/ConfigurationContext'
 import {
+  formatAndBuildBlueSkyAppUrl,
+  buildBlueSkyAppUrl,
+  isNonNullable,
+  pluralize,
+} from '@/lib/util'
+import { regenerateBatchId } from '@/lib/batchId'
+import { useLabelerAgent, useServerConfig } from '@/shell/ConfigurationContext'
+import {
+  AppBskyEmbedGallery,
   AppBskyEmbedImages,
   AppBskyEmbedRecord,
+  AppBskyEmbedRecordWithMedia,
+  AppBskyEmbedVideo,
   asPredicate,
   AtUri,
-  ComAtprotoAdminDefs,
-  ComAtprotoRepoStrongRef,
   ToolsOzoneModerationDefs,
   ToolsOzoneTeamDefs,
 } from '@atproto/api'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { toast } from 'react-toastify'
-import { WorkspaceListData } from './useWorkspaceListData'
+import {
+  repairWorkspaceListData,
+  WorkspaceListData,
+} from './useWorkspaceListData'
 import { getProfileFromRepo } from '@/repositories/helpers'
 
 const WORKSPACE_LIST_KEY = 'workspace_list'
@@ -37,7 +46,7 @@ export const useWorkspaceList = () => {
     retry: false,
     queryKey: [WORKSPACE_LIST_QUERY_KEY],
     queryFn: async () => {
-      return getList()
+      return getWorkspaceList()
     },
   })
 
@@ -46,13 +55,14 @@ export const useWorkspaceList = () => {
 
 export const useWorkspaceAddItemsMutation = () => {
   const queryClient = useQueryClient()
+  const labelerAgent = useLabelerAgent()
   const toastId = useRef<number | string | null>(null)
   const mutation = useMutation<string[], unknown, string[], unknown>(
     async (items) => {
       return addToList(items)
     },
     {
-      onSuccess: (allItems, addedItems) => {
+      onSuccess: async (allItems, addedItems) => {
         const message = `Attempted to add ${pluralize(
           addedItems.length,
           'subject',
@@ -69,7 +79,10 @@ export const useWorkspaceAddItemsMutation = () => {
           toastId.current = toast.success(message)
         }
 
-        queryClient.invalidateQueries([WORKSPACE_LIST_QUERY_KEY])
+        await repairWorkspaceListData(queryClient, labelerAgent, allItems)
+        await queryClient.invalidateQueries({
+          queryKey: [WORKSPACE_LIST_QUERY_KEY],
+        })
       },
     },
   )
@@ -91,7 +104,7 @@ export const useWorkspaceRemoveItemsMutation = () => {
             'subject',
           )} removed from workspace.`,
         )
-        queryClient.invalidateQueries([WORKSPACE_LIST_QUERY_KEY])
+        queryClient.invalidateQueries({ queryKey: [WORKSPACE_LIST_QUERY_KEY] })
       },
     },
   )
@@ -107,7 +120,7 @@ export const useWorkspaceEmptyMutation = () => {
     },
     {
       onSuccess: () => {
-        queryClient.invalidateQueries([WORKSPACE_LIST_QUERY_KEY])
+        queryClient.invalidateQueries({ queryKey: [WORKSPACE_LIST_QUERY_KEY] })
       },
     },
   )
@@ -125,10 +138,12 @@ export const WORKSPACE_EXPORT_FIELDS = [
   'labels',
   'tags',
   'bskyUrl',
+  'ozoneUrl',
   'createdAt',
   'text',
   'langs',
   'embeds',
+  'altText',
 ]
 export const ADMIN_ONLY_WORKSPACE_EXPORT_FIELDS = ['email', 'ip']
 const filterExportFields = (fields: string[], isAdmin: boolean) => {
@@ -145,6 +160,15 @@ const filterExportFields = (fields: string[], isAdmin: boolean) => {
 const ifString = (val: unknown): string | undefined =>
   typeof val === 'string' ? val : undefined
 
+/**
+ * Build an Ozone URL that opens the quick action panel for a subject
+ * @param uri - AT-URI or DID of the subject
+ */
+const buildOzoneUrl = (uri: string): string => {
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : ''
+  return `${baseUrl}/reports?quickOpen=${encodeURIComponent(uri)}`
+}
+
 type ExportableObject = {
   did: string
   uri: string
@@ -155,78 +179,116 @@ type ExportableObject = {
   labels: string
   tags: string | undefined
   bskyUrl: string
+  ozoneUrl: string
   relatedRecords?: any[]
   createdAt?: string
   text?: string
   langs?: string
   embeds?: string
+  altText?: string
 }
 
 const getExportFieldsFromWorkspaceListItem = (
   item: ToolsOzoneModerationDefs.SubjectView,
-): ExportableObject | null => {
-  let exportableObject: ExportableObject | null = null
+): ExportableObject => {
+  let exportableObject: ExportableObject
   if (item.repo) {
     const { repo } = item
     const profile = getProfileFromRepo(repo.relatedRecords)
     exportableObject = {
       did: repo.did,
-      uri: repo.did,
+      uri: item.subject,
       handle: repo.handle,
       email: repo.email,
       ip: 'Unknown',
       name: profile?.displayName || '',
       tags: repo.moderation.subjectStatus?.tags?.join('|') || 'Unknown',
       bskyUrl: buildBlueSkyAppUrl({ did: repo.did }),
+      ozoneUrl: buildOzoneUrl(item.subject),
       // @ts-expect-error - Un-spec'd field returned by PDS
       ip: ifString(repo.ip) ?? 'Unknown',
       labels: repo.labels?.map(({ val }) => val).join('|') || 'Unknown',
       createdAt: ifString(repo.indexedAt) ?? '',
     }
-  } else if (item.status) {
-    const did = ComAtprotoRepoStrongRef.isMain(item.status.subject)
-      ? new AtUri(item.status.subject.uri).host
-      : ComAtprotoAdminDefs.isRepoRef(item.status.subject)
-      ? item.status.subject.did
-      : ''
+  } else {
+    const did = item.subject.startsWith('did:')
+      ? item.subject
+      : new AtUri(item.subject).host
+    const uri = item.subject
     exportableObject = {
       did,
-      uri: ComAtprotoRepoStrongRef.isMain(item.status.subject)
-        ? item.status.subject.uri
-        : did,
-      handle: item.status.subjectRepoHandle,
+      uri,
+      handle: item.status?.subjectRepoHandle,
       relatedRecords: [] as {}[],
       email: 'Unknown',
       ip: 'Unknown',
       labels: 'None',
       name: 'Unknown',
-      tags: item.status.tags?.join('|'),
+      tags: item.status?.tags?.join('|'),
       bskyUrl: buildBlueSkyAppUrl({ did }),
+      ozoneUrl: buildOzoneUrl(uri),
     }
   }
 
-  if (item.record && exportableObject) {
-    const recordData = {
-      uri: item.record.uri,
-      tags: item.record.moderation.subjectStatus?.tags?.join('|') || 'Unknown',
-      labels: item.record.labels?.map(({ val }) => val).join('|') || 'Unknown',
-      text: ifString(item.record.value.text) ?? '',
-      langs: Array.isArray(item.record.value.langs)
-        ? item.record.value.langs.join('|')
-        : '',
-      createdAt:
-        ifString(item.record.value.createdAt || item.record.indexedAt) ?? '',
-      embeds: item.record.value.embed
-        ? getEmbedValues(item.record.value.embed)
-        : '',
-    }
-    exportableObject = {
-      ...exportableObject,
-      ...recordData,
+  if (item.record) {
+    try {
+      const record = new AtUri(item.record.uri)
+      const recordData = {
+        uri: item.record.uri,
+        tags:
+          item.record.moderation.subjectStatus?.tags?.join('|') || 'Unknown',
+        labels:
+          item.record.labels?.map(({ val }) => val).join('|') || 'Unknown',
+        text: ifString(item.record.value.text) ?? '',
+        altText: getEmbedAltText(item.record.value.embed),
+        langs: Array.isArray(item.record.value.langs)
+          ? item.record.value.langs.join('|')
+          : '',
+        createdAt:
+          ifString(item.record.value.createdAt || item.record.indexedAt) ?? '',
+        embeds: item.record.value.embed
+          ? getEmbedValues(item.record.value.embed)
+          : '',
+        bskyUrl: formatAndBuildBlueSkyAppUrl({
+          did: record.host,
+          collection: record.collection,
+          rkey: record.rkey,
+        }),
+        ozoneUrl: buildOzoneUrl(item.record.uri),
+      }
+      exportableObject = {
+        ...exportableObject,
+        ...recordData,
+      }
+    } catch (e) {
+      console.error('Error processing record for export:', e)
     }
   }
 
   return exportableObject
+}
+
+const getEmbedAltText = (embed: unknown): string => {
+  if (asPredicate(AppBskyEmbedImages.validateMain)(embed)) {
+    return embed.images
+      .map(({ alt }) => alt)
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (asPredicate(AppBskyEmbedGallery.validateMain)(embed)) {
+    return embed.items
+      .filter(AppBskyEmbedGallery.isImage)
+      .map(({ alt }) => alt)
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (asPredicate(AppBskyEmbedVideo.validateMain)(embed)) {
+    return embed.alt ?? ''
+  }
+  if (asPredicate(AppBskyEmbedRecordWithMedia.validateMain)(embed)) {
+    return getEmbedAltText(embed.media)
+  }
+  return ''
 }
 
 const getEmbedValues = (embed: unknown): string => {
@@ -235,6 +297,12 @@ const getEmbedValues = (embed: unknown): string => {
       .map(({ image }) => {
         return image.ref.toString()
       })
+      .join('|')
+  }
+  if (asPredicate(AppBskyEmbedGallery.validateMain)(embed)) {
+    return embed.items
+      .filter(AppBskyEmbedGallery.isImage)
+      .map(({ image }) => image.ref.toString())
       .join('|')
   }
   if (asPredicate(AppBskyEmbedRecord.validateMain)(embed)) {
@@ -263,23 +331,13 @@ export const useWorkspaceExport = () => {
           filename,
           headers: exportHeaders,
           lines: Object.values(items)
+            .filter(isNonNullable)
             .map((item) => {
-              if (!item) return ''
-
               const exportFields = getExportFieldsFromWorkspaceListItem(item)
-              if (!exportFields) return ''
-
-              const line: Array<string | undefined> = []
-
-              exportHeaders.forEach((header) => {
-                if (header in exportFields) {
-                  line.push(exportFields[header])
-                }
-              })
-
-              return line.filter(isNonNullable).map(escapeCSVValue).join(',')
-            })
-            .filter(Boolean),
+              return exportHeaders
+                .map((header) => escapeCSVValue(exportFields[header] ?? ''))
+                .join(',')
+            }),
         }),
       )
     },
@@ -305,7 +363,7 @@ export const useWorkspaceImport = () => {
         acceptedFiles.map((file) => processFileForWorkspaceImport(file)),
       )
       const items = results.flat()
-      addToWorkspace(items)
+      await addToWorkspace(items)
     } catch (error) {
       toast.error(
         `Failed to import items to workspace. ${(error as Error).message}`,
@@ -316,14 +374,14 @@ export const useWorkspaceImport = () => {
   return { importFromFiles }
 }
 
-const getList = (): string[] => {
+export const getWorkspaceList = (): string[] => {
   const list = getLocalStorageData<string>(WORKSPACE_LIST_KEY)
   if (!list) return []
   return list.split(WORKSPACE_LIST_DELIMITER)
 }
 
 const addToList = (items: string[]) => {
-  const list = getList()
+  const list = getWorkspaceList()
   const newList = [...new Set([...list, ...items])]
   setLocalStorageData(
     WORKSPACE_LIST_KEY,
@@ -333,7 +391,7 @@ const addToList = (items: string[]) => {
 }
 
 const removeFromList = (items: string[]) => {
-  const list = getList()
+  const list = getWorkspaceList()
   const newList = list.filter((item) => !items.includes(item))
   setLocalStorageData(
     WORKSPACE_LIST_KEY,

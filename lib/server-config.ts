@@ -18,7 +18,11 @@ export type ServerConfig = {
     canDivertBlob: boolean
     canManageSets: boolean
     canVerify: boolean
+    canManageQueues: boolean
+    canAssignOthers: boolean
     canPurgeAgeAssurance: boolean
+    canViewModeratorStats: boolean
+    canViewModeratorActivity: boolean
   }
 }
 
@@ -51,7 +55,11 @@ export const parseServerConfig = (
       canManageSets: isAdmin,
       canDivertBlob: !!config.blobDivert?.url && isModerator,
       canVerify: !!config.verifierDid && isVerifier,
+      canManageQueues: isModerator,
+      canAssignOthers: isAdmin,
       canPurgeAgeAssurance: isModerator,
+      canViewModeratorStats: isAdmin,
+      canViewModeratorActivity: isAdmin,
     },
   }
 }

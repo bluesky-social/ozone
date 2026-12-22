@@ -4,24 +4,29 @@ import {
   ToolsOzoneModerationDefs,
   ToolsOzoneModerationEmitEvent,
 } from '@atproto/api'
-import { FormEvent, useEffect, useRef, useState } from 'react'
 import {
-  diffLabels,
-  getLabelsForSubject,
-  toLabelVal,
-  isSelfLabel,
-} from '@/common/labels/util'
+  ChangeEvent,
+  FormEvent,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+import { diffLabels, toLabelVal, isSelfLabel } from '@/common/labels/util'
 import { useKeyPressEvent } from 'react-use'
 import {
   DAY,
   getDidFromUri,
   HOUR,
+  isValidDid,
+  parseAtUri,
   pluralize,
   takesKeyboardEvt,
   unique,
 } from '@/lib/util'
 import { MOD_EVENTS } from '@/mod-event/constants'
 import {
+  CollectionId,
   getCollectionName,
   useCreateSubjectFromId,
 } from '@/reports/helpers/subject'
@@ -44,6 +49,9 @@ import { useColorScheme } from '@/common/useColorScheme'
 import {
   AUTOMATED_ACTION_EMAIL_IDS,
   STRIKE_TO_SUSPENSION_DURATION_IN_HOURS,
+  RECORD_AGE_THRESHOLD_DAYS,
+  RECORD_AGE_SEVERITY_LEVEL,
+  SUBJECT_AGE_WARNING_INCLUDED_POLICIES,
 } from '@/lib/constants'
 import { useEmailRecipientStatus } from '@/email/useEmailRecipientStatus'
 import { TakedownTargetService } from '@/lib/types'
@@ -53,17 +61,56 @@ import {
 } from './useTakedownEmail'
 import { format } from 'date-fns'
 import { compileTemplateContent, getTemplate } from '@/email/helpers'
+import {
+  fetchModActionSubject,
+  findMessageStatus,
+  getActionLabels,
+} from './subjectQuery'
+import { getMessageAccountAction } from './messageAccountAction'
+import { hasNoActionTag } from '@/subject/NoActionWarning'
 
 export type QuickActionProps = {
   subject: string
   setSubject: (subject: string) => void
   subjectOptions?: string[]
-  onSubmit: (vals: ToolsOzoneModerationEmitEvent.InputSchema) => Promise<void>
+  report?: { subject: string; eventId: number; reportedBy: string }
+  applyToAccount?: boolean
+  onSubmit: (
+    vals: ToolsOzoneModerationEmitEvent.InputSchema,
+    options?: { supplementalLabelEvent?: boolean },
+  ) => Promise<void>
 }
 
 const hasAutomatedEmailTemplates = Object.values(
   AUTOMATED_ACTION_EMAIL_IDS,
 ).some(Boolean)
+
+function isSubjectOlderThanThreshold(
+  createdAt: string | undefined,
+  thresholdDays: number | undefined,
+) {
+  if (!createdAt || thresholdDays === undefined) return false
+
+  const createdAtMs = Date.parse(createdAt)
+  return (
+    Number.isFinite(createdAtMs) &&
+    Date.now() - createdAtMs > thresholdDays * DAY
+  )
+}
+
+function getSubjectAgeWarningText(
+  thresholdDays: number | undefined,
+  severityLevelName: string | undefined,
+) {
+  if (thresholdDays === undefined) return ''
+
+  const severityText = severityLevelName
+    ? `${severityLevelName} is the default severity level.`
+    : 'Take caution when actioning.'
+
+  return `This is more than ${pluralize(thresholdDays, 'day')} old. ${severityText}`
+}
+
 export const useQuickAction = (
   props: QuickActionProps & {
     onCancel: () => void
@@ -80,30 +127,81 @@ export const useQuickAction = (
     isSubmitting: boolean
     error: string
   }>({ isSubmitting: false, error: '' })
+  const [modEventType, setModEventType] = useState<string>(
+    MOD_EVENTS.ACKNOWLEDGE,
+  )
 
   const subjectDid = getDidFromUri(subject)
+  const messageAccountAction = getMessageAccountAction(subject, modEventType)
+  const applyToAccount = !!props.applyToAccount || !!messageAccountAction
+  const isMessageSubject =
+    parseAtUri(subject)?.collection === CollectionId.Message
   // Extract the DID from the subject for account-level events
   const { data: subjectStatus, refetch: refetchSubjectStatus } =
-    useSubjectStatusQuery(subject)
+    useSubjectStatusQuery(subject, props.report)
 
-  const { data: { record, repo, profile } = {}, refetch: refetchSubject } =
-    useSubjectQuery(subject)
+  const {
+    data: { record, repo, profile, labels: messageLabels } = {},
+    refetch: refetchSubject,
+    isFetching: isFetchingSubject,
+    isError: subjectQueryFailed,
+  } = useSubjectQuery(subject)
+
+  const isSubjectDid = subject.startsWith('did:')
+  const isAccountAction = isSubjectDid || applyToAccount
+  const ownerStatus =
+    (isSubjectDid ? subjectStatus : record?.repo?.moderation?.subjectStatus) ??
+    repo?.moderation?.subjectStatus
+  const { data: fallbackOwnerStatus } = useSubjectStatusQuery(
+    subjectDid,
+    undefined,
+    !isSubjectDid &&
+      !!isValidDid(subjectDid) &&
+      !ownerStatus &&
+      !isFetchingSubject,
+  )
+  const owningAccountHasNoAction = hasNoActionTag(
+    ownerStatus ?? fallbackOwnerStatus,
+  )
+  const recordCreatedAt =
+    typeof record?.value?.createdAt === 'string'
+      ? record.value.createdAt
+      : undefined
 
   const recipientLanguages = getRecipientsLanguages(repo)
 
-  const isSubjectDid = subject.startsWith('did:')
   const isReviewClosed =
     subjectStatus?.reviewState === ToolsOzoneModerationDefs.REVIEWCLOSED
   const isEscalated =
     subjectStatus?.reviewState === ToolsOzoneModerationDefs.REVIEWESCALATED
   const isAppealed = !!subjectStatus?.appealed
 
-  const allLabels = getLabelsForSubject({ repo, record })
+  const {
+    data: accountForLabels,
+    isFetching: isFetchingAccountForLabels,
+    isError: accountLabelsQueryFailed,
+  } = useQuery({
+    queryKey: ['modActionAccountForLabels', subjectDid],
+    enabled: applyToAccount && !isSubjectDid && !isMessageSubject,
+    queryFn: async () => {
+      const { data } = await labelerAgent.tools.ozone.moderation.getRepo({
+        did: subjectDid,
+      })
+      return data
+    },
+  })
+  const targetAccount = isMessageSubject ? repo : accountForLabels
+  const allLabels = getActionLabels({
+    applyToAccount,
+    isSubjectDid,
+    isMessageSubject,
+    targetAccount,
+    messageLabels,
+    repo,
+    record,
+  })
   const currentLabels = allLabels.map((label) =>
     toLabelVal(label, repo?.did ?? record?.repo.did),
-  )
-  const [modEventType, setModEventType] = useState<string>(
-    MOD_EVENTS.ACKNOWLEDGE,
   )
   // Track only the details needed for UI rendering
   const [policyDetails, setPolicyDetails] = useState<{
@@ -122,6 +220,8 @@ export const useQuickAction = (
   const [selectedPolicyName, setSelectedPolicyName] = useState<string>('')
   const [selectedSeverityLevelName, setSelectedSeverityLevelName] =
     useState<string>('')
+  const [hasManuallySelectedSeverity, setHasManuallySelectedSeverity] =
+    useState(false)
   const [targetServices, setTargetServices] = useState<TakedownTargetService[]>(
     ['appview'],
   )
@@ -134,7 +234,11 @@ export const useQuickAction = (
     getRecommendedAction,
     getLastContentTakedownDetails,
     strikeDataError,
-  } = useActionRecommendation(labelerAgent, subject, severityLevelData?.value)
+  } = useActionRecommendation(
+    labelerAgent,
+    isMessageSubject && applyToAccount ? subjectDid : subject,
+    severityLevelData?.value,
+  )
 
   // Reusable handler for policy selection
   const handlePolicySelect = (policyName: string) => {
@@ -144,28 +248,38 @@ export const useQuickAction = (
     setSeverityLevelStrikeCount(null)
     setSelectedPolicyName(policyName)
     setSelectedSeverityLevelName('')
+    setHasManuallySelectedSeverity(false)
   }
 
   // Reusable handler for severity level selection
-  const handleSeverityLevelSelect = (levelName: string) => {
-    const levelKey = nameToKey(levelName)
-    const level = severityLevelData?.value?.[levelKey]
-    setSeverityLevelStrikeCount(
-      level?.strikeCount !== undefined ||
-        level?.firstOccurrenceStrikeCount !== undefined
-        ? (level.strikeCount ?? 0)
-        : null,
-    )
-    setSelectedSeverityLevelName(levelName)
+  const handleSeverityLevelSelect = useCallback(
+    (levelName: string) => {
+      const levelKey = nameToKey(levelName)
+      const level = severityLevelData?.value?.[levelKey]
+      setSeverityLevelStrikeCount(
+        level?.strikeCount !== undefined ||
+          level?.firstOccurrenceStrikeCount !== undefined
+          ? (level.strikeCount ?? 0)
+          : null,
+      )
+      setSelectedSeverityLevelName(levelName)
 
-    // Update targetServices based on policy configuration for this severity level
-    const configuredServices =
-      policyDetails?.severityLevels?.[levelName]?.targetServices
-    if (configuredServices && configuredServices.length > 0) {
-      setTargetServices(configuredServices)
-    } else {
-      // Default to appview if not configured
-      setTargetServices(['appview'])
+      // Update targetServices based on policy configuration for this severity level
+      const configuredServices =
+        policyDetails?.severityLevels?.[levelName]?.targetServices
+      if (configuredServices && configuredServices.length > 0) {
+        setTargetServices(configuredServices)
+      } else {
+        // Default to appview if not configured
+        setTargetServices(['appview'])
+      }
+    },
+    [policyDetails?.severityLevels, severityLevelData?.value],
+  )
+
+  const handleManualSeverityLevelSelect = () => {
+    if (modEventType === MOD_EVENTS.TAKEDOWN) {
+      setHasManuallySelectedSeverity(true)
     }
   }
 
@@ -176,7 +290,7 @@ export const useQuickAction = (
       return
     }
 
-    const lastDetails = getLastContentTakedownDetails()
+    const lastDetails = getLastContentTakedownDetails(subjectStatus?.subject)
     if (!lastDetails?.policy || !lastDetails?.severityLevel) {
       return
     }
@@ -190,29 +304,94 @@ export const useQuickAction = (
     const policy = policyData?.value?.[policyKey]
     setPolicyDetails(policy ? { severityLevels: policy.severityLevels } : null)
 
-    if (!isSubjectDid) {
+    if (!isAccountAction) {
       setSelectedSeverityLevelName(lastDetails.severityLevel)
       if (lastDetails.strikeCount) {
         setSeverityLevelStrikeCount(lastDetails.strikeCount)
       }
     }
-  }, [modEventType])
+  }, [modEventType, subjectStatus?.subject, strikeData, applyToAccount])
 
   const isEmailEvent = modEventType === MOD_EVENTS.EMAIL
   const isTagEvent = modEventType === MOD_EVENTS.TAG
   const isLabelEvent = modEventType === MOD_EVENTS.LABEL
+  const areLabelsLoading =
+    isLabelEvent &&
+    (applyToAccount && !isSubjectDid
+      ? isMessageSubject
+        ? isFetchingSubject
+        : isFetchingAccountForLabels
+      : false)
+  const areAccountActionsLoading =
+    isMessageSubject && applyToAccount && isFetchingSubject
   const isDivertEvent = modEventType === MOD_EVENTS.DIVERT
   const isMuteEvent = modEventType === MOD_EVENTS.MUTE
   const isMuteReporterEvent = modEventType === MOD_EVENTS.MUTE_REPORTER
   const isPriorityScoreEvent = modEventType === MOD_EVENTS.SET_PRIORITY
   const isCommentEvent = modEventType === MOD_EVENTS.COMMENT
   const isTakedownEvent = modEventType === MOD_EVENTS.TAKEDOWN
+  const isMessageTakedown =
+    isMessageSubject && isTakedownEvent && !applyToAccount
+  const isMessageAccountTakedown =
+    isMessageSubject && isTakedownEvent && applyToAccount
   const isAckEvent = modEventType === MOD_EVENTS.ACKNOWLEDGE
   const isReverseTakedownEvent = modEventType === MOD_EVENTS.REVERSE_TAKEDOWN
   const isAgeAssuranceOverrideEvent =
     modEventType === MOD_EVENTS.AGE_ASSURANCE_OVERRIDE
+  const isBeyondRecordAgeThreshold = isSubjectOlderThanThreshold(
+    recordCreatedAt,
+    RECORD_AGE_THRESHOLD_DAYS,
+  )
+  const isAgeAction = isTakedownEvent
+  const showRecordAgeWarning = isBeyondRecordAgeThreshold && isAgeAction
+  const configuredAgeSeverityLevelNames =
+    isBeyondRecordAgeThreshold && !isSubjectDid && RECORD_AGE_SEVERITY_LEVEL
+      ? [RECORD_AGE_SEVERITY_LEVEL]
+      : []
+  const isAgeSeverityDefaultIncludedForPolicy =
+    !!selectedPolicyName &&
+    SUBJECT_AGE_WARNING_INCLUDED_POLICIES.some(
+      (policyName) => nameToKey(policyName) === nameToKey(selectedPolicyName),
+    )
+  const findConfiguredSeverityLevel = (configuredLevelName?: string) =>
+    configuredLevelName && isAgeSeverityDefaultIncludedForPolicy
+      ? Object.keys(severityLevelData?.value ?? {}).find(
+          (levelName) =>
+            nameToKey(levelName) === nameToKey(configuredLevelName),
+        )
+      : undefined
+  const configuredSeverityLevelNames = configuredAgeSeverityLevelNames
+    .map(findConfiguredSeverityLevel)
+    .filter((levelName): levelName is string => !!levelName)
+  const policyDefaultSeverityLevelName =
+    Object.entries(policyDetails?.severityLevels ?? {}).find(
+      ([, level]) => level.isDefault,
+    )?.[0] ?? Object.keys(policyDetails?.severityLevels ?? {})[0]
+  const recordAgeWarningSeverityLevelName =
+    findConfiguredSeverityLevel(RECORD_AGE_SEVERITY_LEVEL) ??
+    policyDefaultSeverityLevelName ??
+    (isAgeSeverityDefaultIncludedForPolicy
+      ? RECORD_AGE_SEVERITY_LEVEL
+      : undefined)
+  const preferredSeverityLevelName =
+    isTakedownEvent &&
+    !hasManuallySelectedSeverity &&
+    configuredSeverityLevelNames.length > 0
+      ? configuredSeverityLevelNames[0]
+      : undefined
+  const recordAgeWarningText = getSubjectAgeWarningText(
+    RECORD_AGE_THRESHOLD_DAYS,
+    recordAgeWarningSeverityLevelName,
+  )
+  useEffect(() => {
+    setHasManuallySelectedSeverity(false)
+  }, [subject])
   const shouldShowDurationInHoursField =
-    isTakedownEvent || isMuteEvent || isMuteReporterEvent || isLabelEvent
+    (isTakedownEvent && !isMessageTakedown) ||
+    isMuteEvent ||
+    isMuteReporterEvent ||
+    isLabelEvent ||
+    isTagEvent
   const canManageChat = usePermission('canManageChat')
   const canTakedown = usePermission('canTakedown')
   const canSendEmail = usePermission('canSendEmail')
@@ -236,11 +415,51 @@ export const useQuickAction = (
         )
       : null
 
+  const willTakedownAccount = !!(
+    isTakedownEvent &&
+    !isSubjectDid &&
+    !applyToAccount &&
+    actionRecommendation?.thresholdCrossed &&
+    (actionRecommendation.isPermanent ||
+      actionRecommendation.suspensionDurationInHours !== null)
+  )
+  const willPermanentlyTakedownAccount =
+    willTakedownAccount && !!actionRecommendation?.isPermanent
+
+  const [selectedMessageDuration, setSelectedMessageDuration] = useState<
+    string | null
+  >(null)
+  useEffect(() => {
+    setSelectedMessageDuration(null)
+  }, [
+    subject,
+    modEventType,
+    applyToAccount,
+    selectedPolicyName,
+    selectedSeverityLevelName,
+  ])
+
+  // Only preselect a temporary suspension. Permanent requires an explicit choice.
+  const recommendedMessageDuration = actionRecommendation?.thresholdCrossed
+    ? actionRecommendation.suspensionDurationInHours
+    : null
+  const messageDuration =
+    selectedMessageDuration ?? String(recommendedMessageDuration || '')
+  const messageTakedownDurationProps = isMessageAccountTakedown
+    ? {
+        value: messageDuration,
+        includeStrikeSuspensionDurations: true,
+        onChange: (event: ChangeEvent<HTMLSelectElement>) =>
+          setSelectedMessageDuration(event.target.value),
+      }
+    : undefined
+
   // When action recommendation changes, if we're taking down an account,
   // we need to automatically select the suspension duration based policy and sev level
   useEffect(() => {
     if (
-      isSubjectDid &&
+      isAccountAction &&
+      !isMessageAccountTakedown &&
       durationSelectorRef.current &&
       actionRecommendation?.suspensionDurationInHours !== undefined
     ) {
@@ -248,7 +467,11 @@ export const useQuickAction = (
         actionRecommendation?.suspensionDurationInHours ?? 0,
       )
     }
-  }, [isSubjectDid, actionRecommendation?.suspensionDurationInHours])
+  }, [
+    isAccountAction,
+    isMessageAccountTakedown,
+    actionRecommendation?.suspensionDurationInHours,
+  ])
 
   // Only load email template and related data if there's at least 1 template ID configured for automated emails
   const needsAutomatedEmail =
@@ -325,18 +548,42 @@ export const useQuickAction = (
   const createSubjectFromId = useCreateSubjectFromId()
 
   // on form submit
-  const onFormSubmit = async (
-    ev: FormEvent<HTMLFormElement> & { target: HTMLFormElement },
-  ) => {
+  const onFormSubmit = async (ev: FormEvent<HTMLFormElement>) => {
     ev.preventDefault()
+    const form = ev.currentTarget
     try {
       setSubmission({ isSubmitting: true, error: '' })
-      const formData = new FormData(ev.currentTarget)
+      if (areLabelsLoading) {
+        throw new Error('Labels are still loading. Try again in a moment.')
+      }
+      if (isMessageSubject && applyToAccount && (!repo || subjectQueryFailed)) {
+        throw new Error('Could not load the account for this action')
+      }
+      if (
+        modEventType === MOD_EVENTS.LABEL &&
+        applyToAccount &&
+        !isSubjectDid &&
+        (!targetAccount ||
+          (isMessageSubject ? subjectQueryFailed : accountLabelsQueryFailed))
+      ) {
+        throw new Error('Could not load labels for the selected subject')
+      }
+      const formData = new FormData(form)
+      if (isMessageAccountTakedown && !formData.get('durationInHours')) {
+        throw new Error('Select a duration for the account takedown.')
+      }
       const nextLabels = String(formData.get('labels'))!.split(',')
       const shouldMoveToNextSubject = formData.get('moveToNextSubject') === '1'
 
       const { subject: subjectInfo, record: recordInfo } =
-        await createSubjectFromId(subject)
+        await createSubjectFromId(
+          applyToAccount &&
+            !isSubjectDid &&
+            (isMessageSubject || modEventType === MOD_EVENTS.LABEL)
+            ? subjectDid
+            : subject,
+          props.report,
+        )
 
       const subjectBlobCids = formData
         .getAll('subjectBlobCids')
@@ -352,7 +599,7 @@ export const useQuickAction = (
       // however, due to non account takedown, there may be account level suspension/takedown
       // where we do need to specify targetServices so let's keep the form data around to use later on
       const targetServices = coreEvent['targetServices']
-      if (!isSubjectDid) {
+      if (!isSubjectDid && !applyToAccount) {
         delete coreEvent['targetServices']
       }
 
@@ -366,13 +613,22 @@ export const useQuickAction = (
       ) {
         throw new Error('policy-selection-required')
       }
+      if (
+        isMessageTakedown &&
+        ToolsOzoneModerationDefs.isModEventTakedown(coreEvent)
+      ) {
+        delete coreEvent.durationInHours
+      }
 
-      // This block handles an edge case where a label may be applied to profile record and then the profile record is updated by the user.
-      // In that state, if the moderator reverts the label, the event is emitted for the latest CID of the profile entry which does NOT revert
-      // the label applied to the old CID.
-      // To work around that, this block checks if any label is being reverted and if so, it checks if the event's CID is different than the CID
-      // associated with the label that's being negated. If yes, it emits separate events for each such label and after that, if there are more labels
-      // left to be created/negated for the current CID, it emits the original event separate event for that.
+      // The optional follow-up acts on the displayed message, not the account.
+      // Resolve it before submitting the account action to avoid a partial action.
+      const reviewSubject =
+        messageAccountAction &&
+        (formData.get('additionalAcknowledgeEvent') ||
+          formData.get('additionalResolveAppealEvent'))
+          ? (await createSubjectFromId(subject, props.report)).subject
+          : subjectInfo
+
       if (ToolsOzoneModerationDefs.isModEventLabel(coreEvent)) {
         const labels = diffLabels(
           // Make sure we don't try to negate self labels, and deduplicate
@@ -383,68 +639,84 @@ export const useQuickAction = (
         )
         coreEvent.createLabelVals = labels.createLabelVals
         coreEvent.negateLabelVals = labels.negateLabelVals
-        const negatingLabelsByCid: Record<string, string[]> = {}
+        const labelEvents: ToolsOzoneModerationEmitEvent.InputSchema[] = []
 
         if (recordInfo?.labels?.length && 'cid' in subjectInfo) {
-          // go through each label we intended to remove
-          labels.negateLabelVals.forEach((label) => {
-            // go through each label on the record and check if the same label is being removed from multiple CIDs
-            recordInfo.labels?.forEach(({ val: originalLabel, cid, src }) => {
-              if (
-                // Ignore self labels
-                src === recordInfo.repo.did ||
-                originalLabel !== label ||
-                !cid
-              ) {
-                return
+          const negatingLabelsByCid = new Map<string, Set<string>>()
+          const currentCidNegations = new Set(labels.negateLabelVals)
+          for (const label of labels.negateLabelVals) {
+            const existing = recordInfo.labels.filter(
+              ({ val, src }) => val === label && src !== recordInfo.repo.did,
+            )
+            for (const { cid } of existing) {
+              if (!cid || cid === subjectInfo.cid) continue
+              if (!negatingLabelsByCid.has(cid)) {
+                negatingLabelsByCid.set(cid, new Set())
               }
-              negatingLabelsByCid[cid] ??= []
-
-              // for the same cid, one label can only exist once so we if it's not already in the list, add it
-              if (!negatingLabelsByCid[cid].includes(label)) {
-                negatingLabelsByCid[cid].push(label)
-              }
-              // Since the label being negated is going to be removed from a different CID, let's remove it from the coreEvent
-              coreEvent.negateLabelVals = labels.negateLabelVals.filter(
-                (l) => l !== label,
-              )
-            })
-          })
-        }
-
-        const labelSubmissions: Promise<void>[] = []
-
-        Object.keys(negatingLabelsByCid).forEach((labelCid) => {
-          const negateLabelEvent = {
-            subject: { ...subjectInfo, cid: labelCid },
-            createdBy: accountDid,
-            subjectBlobCids,
-            event: {
-              ...coreEvent,
-              // Here we'd never want to create labels associated with different CID than the current one
-              createLabelVals: [],
-              negateLabelVals: negatingLabelsByCid[labelCid],
-            },
+              negatingLabelsByCid.get(cid)!.add(label)
+            }
+            // A label can exist on both old and current CIDs. Only remove it
+            // from the current event when all matching labels use older CIDs.
+            if (
+              existing.length &&
+              existing.every(({ cid }) => cid && cid !== subjectInfo.cid)
+            ) {
+              currentCidNegations.delete(label)
+            }
           }
-
-          labelSubmissions.push(onSubmit(negateLabelEvent))
-        })
+          coreEvent.negateLabelVals = Array.from(currentCidNegations)
+          for (const [labelCid, labelVals] of negatingLabelsByCid) {
+            const labelSubject = { ...subjectInfo, cid: labelCid }
+            labelEvents.push({
+              subject: labelSubject,
+              createdBy: accountDid,
+              subjectBlobCids,
+              event: {
+                ...coreEvent,
+                createLabelVals: [],
+                negateLabelVals: Array.from(labelVals),
+              },
+            })
+          }
+        }
 
         if (
           coreEvent.negateLabelVals.length ||
           coreEvent.createLabelVals.length
         ) {
-          labelSubmissions.push(
-            onSubmit({
-              subject: subjectInfo,
-              createdBy: accountDid,
-              subjectBlobCids,
-              event: coreEvent,
-            }),
-          )
+          labelEvents.push({
+            subject: subjectInfo,
+            createdBy: accountDid,
+            subjectBlobCids,
+            event: coreEvent,
+          })
         }
 
-        await Promise.all(labelSubmissions)
+        // Finish older-CID removals before closing the report on the final
+        // event. If a removal fails, do not submit the report-closing event.
+        let submittedLabelEvents = 0
+        try {
+          for (const [index, event] of labelEvents.entries()) {
+            if (index < labelEvents.length - 1) {
+              await onSubmit(event, { supplementalLabelEvent: true })
+            } else {
+              await onSubmit(event)
+            }
+            submittedLabelEvents++
+          }
+        } catch (error) {
+          if (submittedLabelEvents > 0) {
+            await Promise.allSettled([
+              refetchSubject(),
+              refetchSubjectStatus(),
+              queryClient.invalidateQueries({ queryKey: ['modEventList'] }),
+            ])
+            throw new Error(
+              `Some label changes were applied before an error. Check the labels and report before retrying. ${error instanceof Error ? error.message : String(error)}`,
+            )
+          }
+          throw error
+        }
       } else {
         await onSubmit({
           subject: subjectInfo,
@@ -453,15 +725,12 @@ export const useQuickAction = (
           event: coreEvent,
         })
 
-        // If this is a record takedown and we have reached a suspension/ban threshold,
+        // If this is a content takedown and we have reached a suspension/ban threshold,
         // emit an additional account-level takedown event
         if (
           ToolsOzoneModerationDefs.isModEventTakedown(coreEvent) &&
-          !isSubjectDid &&
-          actionRecommendation &&
-          actionRecommendation.thresholdCrossed &&
-          (actionRecommendation.isPermanent ||
-            actionRecommendation.suspensionDurationInHours !== null)
+          willTakedownAccount &&
+          actionRecommendation
         ) {
           const accountEvent: $Typed<ToolsOzoneModerationDefs.ModEventTakedown> =
             {
@@ -485,14 +754,20 @@ export const useQuickAction = (
             accountEvent.targetServices = targetServices
           }
 
-          await onSubmit({
-            subject: {
-              $type: 'com.atproto.admin.defs#repoRef',
-              did: subjectDid,
-            },
-            createdBy: accountDid,
-            event: accountEvent,
-          })
+          try {
+            await onSubmit({
+              subject: {
+                $type: 'com.atproto.admin.defs#repoRef',
+                did: subjectDid,
+              },
+              createdBy: accountDid,
+              event: accountEvent,
+            })
+          } catch (error) {
+            throw new Error(
+              `The ${isMessageTakedown ? 'message' : 'record'} takedown was submitted, but the account takedown or report updates may not have completed. Check both before retrying. ${error instanceof Error ? error.message : String(error)}`,
+            )
+          }
         }
 
         if (showAutomatedEmailComposer && emailContent) {
@@ -516,6 +791,7 @@ export const useQuickAction = (
         if (
           ToolsOzoneModerationDefs.isModEventReverseTakedown(coreEvent) &&
           !isSubjectDid &&
+          !applyToAccount &&
           actionRecommendation?.needsReverseTakedown
         ) {
           // First, emit account-level REVERSE_TAKEDOWN to remove current suspension
@@ -564,7 +840,7 @@ export const useQuickAction = (
 
       if (formData.get('additionalAcknowledgeEvent')) {
         await onSubmit({
-          subject: subjectInfo,
+          subject: reviewSubject,
           createdBy: accountDid,
           subjectBlobCids,
           // We want the comment from label and other params like label val etc. to NOT be associated with the ack event
@@ -578,7 +854,7 @@ export const useQuickAction = (
 
       if (formData.get('additionalResolveAppealEvent')) {
         await onSubmit({
-          subject: subjectInfo,
+          subject: reviewSubject,
           createdBy: accountDid,
           subjectBlobCids,
           event: {
@@ -588,12 +864,22 @@ export const useQuickAction = (
         })
       }
 
-      refetchSubjectStatus()
-      refetchSubject()
-      queryClient.invalidateQueries(['modEventList'])
+      await Promise.all([
+        refetchSubjectStatus(),
+        refetchSubject(),
+        queryClient.invalidateQueries({ queryKey: ['modEventList'] }),
+        isMessageSubject && (isTakedownEvent || isReverseTakedownEvent)
+          ? queryClient.invalidateQueries({
+              queryKey: ['strikeEvents', subjectDid],
+            })
+          : undefined,
+        queryClient.invalidateQueries({
+          queryKey: ['modActionAccountForLabels', subjectDid],
+        }),
+      ])
 
       // After successful submission, reset the form state to clear inputs for previous submission
-      ev.target.reset()
+      form.reset()
       // This state is not kept in the form and driven by state so we need to reset it manually after submission
       // If previous event was takedown and not immediately moving to next subject, moderators are most like to send a follow up email so default to email event
       const eventMayNeedEmail =
@@ -647,7 +933,7 @@ export const useQuickAction = (
         createdBy: accountDid,
       })
       // email event does not change the subject status so only need to refetch mod event list
-      queryClient.invalidateQueries(['modEventList'])
+      queryClient.invalidateQueries({ queryKey: ['modEventList'] })
       setModEventType(MOD_EVENTS.ACKNOWLEDGE)
       setSubmission({ isSubmitting: false, error: '' })
     } catch (err) {
@@ -715,6 +1001,9 @@ export const useQuickAction = (
     actionRecommendation?.isPermanent,
     actionRecommendation?.suspensionDurationInHours,
     automatedEmailTemplate,
+    subject,
+    isAccountAction,
+    messageAccountAction,
     selectedPolicyName,
     selectedSeverityLevelName,
   ])
@@ -771,10 +1060,15 @@ export const useQuickAction = (
       thresholdCrossed: actionRecommendation?.thresholdCrossed,
     })
     const content = compileTakedownEmail({
-      subjectName: isSubjectDid
+      subjectName: isAccountAction
         ? 'account'
-        : getCollectionName(subject.split('/')[3] || ''),
-      recordContent: record?.value?.text ? `${record.value.text}` : undefined,
+        : isMessageSubject
+          ? 'message'
+          : getCollectionName(subject.split('/')[3] || ''),
+      recordContent:
+        !isAccountAction && !isMessageSubject && record?.value?.text
+          ? `${record.value.text}`
+          : undefined,
       handle:
         repo?.handle || subjectStatus?.subjectRepoHandle || profile?.handle,
       totalStrikes: actionRecommendation?.totalStrikes ?? currentStrikes,
@@ -814,15 +1108,25 @@ export const useQuickAction = (
     onFormSubmit,
     record,
     isSubjectDid,
+    isAccountAction,
+    isMessageSubject,
+    applyToAccount,
+    messageAccountAction,
     profile,
     subjectStatus,
+    owningAccountHasNoAction,
     canManageChat,
     currentLabels,
     allLabels,
+    messageLabelsUnavailable:
+      isMessageSubject && !applyToAccount && !messageLabels,
+    isFetchingSubject,
     repo,
     modEventType,
     shouldShowDurationInHoursField,
     isLabelEvent,
+    areLabelsLoading,
+    areAccountActionsLoading,
     isMuteEvent,
     isTakedownEvent,
     isAppealed,
@@ -838,6 +1142,7 @@ export const useQuickAction = (
     strikeDataError,
     currentStrikes,
     actionRecommendation,
+    willPermanentlyTakedownAccount,
     isAgeAssuranceOverrideEvent,
     severityLevelStrikeCount,
     isMuteReporterEvent,
@@ -852,6 +1157,7 @@ export const useQuickAction = (
     isAckEvent,
     moveToNextSubjectRef,
     durationSelectorRef,
+    messageTakedownDurationProps,
     submitButton,
     automatedEmailTemplate,
     communicationTemplates,
@@ -867,67 +1173,61 @@ export const useQuickAction = (
     handleEmailSubmit,
     handlePolicySelect,
     handleSeverityLevelSelect,
+    handleManualSeverityLevelSelect,
     targetServices,
     setTargetServices,
     selectedAgeAssuranceState,
     setSelectedAgeAssuranceState,
+    showRecordAgeWarning,
+    recordAgeWarningText,
+    preferredSeverityLevelName,
   }
 }
 
 function useSubjectQuery(subject: string) {
   const labelerAgent = useLabelerAgent()
 
-  const getProfile = async (actor: string) => {
-    try {
-      const { data: profile } = await labelerAgent.app.bsky.actor.getProfile({
-        actor,
-      })
-      return profile
-    } catch (e) {
-      return undefined
-    }
-  }
-
   return useQuery({
     // subject of the report
     queryKey: ['modActionSubject', subject],
-    queryFn: async () => {
-      if (subject.startsWith('did:')) {
-        const [{ data: repo }, profile] = await Promise.all([
-          labelerAgent.tools.ozone.moderation.getRepo({
-            did: subject,
-          }),
-          getProfile(subject),
-        ])
-        return { repo, profile }
-      } else if (subject.startsWith('at://')) {
-        const [{ data: record }, profile] = await Promise.all([
-          labelerAgent.tools.ozone.moderation.getRecord({
-            uri: subject,
-          }),
-          getProfile(getDidFromUri(subject)),
-        ])
-        return { record, profile }
-      } else {
-        return {}
-      }
-    },
+    queryFn: () => fetchModActionSubject(labelerAgent, subject),
   })
 }
 
-function useSubjectStatusQuery(subject: string) {
+function useSubjectStatusQuery(
+  subject: string,
+  report?: QuickActionProps['report'],
+  enabled = true,
+) {
   const labelerAgent = useLabelerAgent()
+  const createSubjectFromId = useCreateSubjectFromId()
   return useQuery({
     // subject of the report
-    queryKey: ['modSubjectStatus', { subject }],
+    queryKey: ['modSubjectStatus', { subject, reportEventId: report?.eventId }],
+    enabled,
     queryFn: async () => {
+      const isMessage = parseAtUri(subject)?.collection === CollectionId.Message
       const {
         data: { subjectStatuses },
       } = await labelerAgent.api.tools.ozone.moderation.queryStatuses({
         subject,
         includeMuted: true,
-        limit: 1,
+        limit: isMessage ? 100 : 1,
       })
+      if (isMessage && subjectStatuses.length) {
+        const { subject: ref } = await createSubjectFromId(subject, report)
+        if (
+          ref.$type !== 'chat.bsky.convo.defs#messageRef' ||
+          !('messageId' in ref) ||
+          !('convoId' in ref)
+        )
+          return null
+        return findMessageStatus(subjectStatuses, {
+          did: ref.did,
+          convoId: ref.convoId,
+          messageId: ref.messageId,
+        })
+      }
       return subjectStatuses.at(0) || null
     },
   })

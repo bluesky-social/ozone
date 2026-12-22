@@ -11,6 +11,10 @@ declare global {
       NEXT_PUBLIC_SOCIAL_APP_URL?: string // e.g. https://bsky.app
       SNAPSHOT_API_URL?: string // e.g. http://localhost:3000
       SNAPSHOT_AUTH_HEADER?: string
+      NEXT_PUBLIC_IMAGE_SEARCH_API_URL?: string // image search service base URL
+      IMAGE_SEARCH_AUTH_HEADER?: string // image search service token (sent as Authorization)
+      NEXT_PUBLIC_IMAGE_SEARCH_DEFAULT_LOOKBACK_DAYS?: string // default lookback window for image search, in days
+      NEXT_PUBLIC_SUBJECT_AGE_WARNING_CONFIG?: string // JSON record settings: thresholdDays, severityLevel, and pipe-delimited includedPolicies
     }
   }
 }

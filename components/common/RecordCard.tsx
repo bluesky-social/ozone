@@ -3,6 +3,7 @@ import {
   AppBskyFeedDefs,
   ToolsOzoneModerationDefs,
   AppBskyActorDefs,
+  ChatBskyModerationDefs,
   ComAtprotoLabelDefs,
   asPredicate,
   AppBskyActorStatus,
@@ -22,6 +23,8 @@ import {
 } from '@heroicons/react/24/solid'
 import { StarterPackRecordCard } from './starterpacks/RecordCard'
 import { ProfileStatusCard } from './profileStatus/ProfileStatusCard'
+import { ConvoCard, ConvoCardView } from '@/dms/ConvoCard'
+import { MessageContext } from '@/dms/MessageContext'
 import { useLabelerAgent } from '@/shell/ConfigurationContext'
 import {
   getProfileFromRepo,
@@ -36,6 +39,14 @@ import {
 import type { JSX } from 'react'
 import { VerificationBadge } from 'components/verification/Badge'
 import { RecordWithSnapshots } from './snapshots/RecordWithSnapshots'
+import { ProfileLinkCard } from './profileLinks/ProfileLinkCard'
+import { SiteStandardDocument } from './externalRecords/SiteStandardDocument'
+import { SiteStandardPublication } from './externalRecords/SiteStandardPublication'
+import { SocialGrainGallery } from './externalRecords/SocialGrainGallery'
+import { SocialGrainPhoto } from './externalRecords/SocialGrainPhoto'
+import { PlaceStreamLivestream } from './externalRecords/PlaceStreamLivestream'
+import { ExternalRecordEnhancedView } from './externalRecords/ExternalRecordEnhancedView'
+import type { SimpleRecordProps } from './externalRecords/SimpleRecord'
 
 export function RecordCard(props: {
   uri: string
@@ -71,6 +82,69 @@ export function RecordCard(props: {
   }
   if (parsed.collection === CollectionId.StarterPack) {
     return <StarterPackRecordCard uri={uri} />
+  }
+  if (parsed.collection === CollectionId.ProfileLink) {
+    return (
+      <RecordWithSnapshots key={uri} uri={uri} className="pl-0">
+        {(snapshot) => (
+          <div className="space-y-3">
+            {snapshot ? (
+              <ProfileLinkCard value={snapshot.value} />
+            ) : (
+              <BaseRecordCard
+                uri={uri}
+                renderRecord={(record) => (
+                  <ProfileLinkCard value={record.value} />
+                )}
+              />
+            )}
+            <RepoCard did={parsed.did} />
+          </div>
+        )}
+      </RecordWithSnapshots>
+    )
+  }
+  const ExternalRecord = ExternalRecordSimpleRenderers.get(
+    parsed.collection ?? '',
+  )
+  if (ExternalRecord) {
+    return (
+      <ExternalRecordCard
+        key={uri}
+        uri={uri}
+        authorDid={parsed.did}
+        collection={parsed.collection ?? ''}
+        Renderer={ExternalRecord}
+      />
+    )
+  }
+  if (parsed.collection === CollectionId.Convo) {
+    return (
+      <RecordWithSnapshots uri={uri} className="pl-0">
+        {(selectedSnapshot) => {
+          if (selectedSnapshot) {
+            return (
+              <ConvoCardView
+                convoId={parsed.rkey ?? ''}
+                convo={
+                  selectedSnapshot.value as unknown as ChatBskyModerationDefs.ConvoView
+                }
+              />
+            )
+          }
+          return <ConvoCard uri={uri} />
+        }}
+      </RecordWithSnapshots>
+    )
+  }
+  if (parsed.collection === CollectionId.Message) {
+    if (!parsed.rkey) return null
+    return (
+      <MessageContext
+        key={uri}
+        subject={{ did: parsed.did, messageId: parsed.rkey }}
+      />
+    )
   }
   if (parsed.collection === CollectionId.ProfileStatus) {
     return (
@@ -269,8 +343,107 @@ function PostCard({
             item={postItem}
             isAuthorTakendown={isAuthorTakendown}
             isAuthorDeactivated={isAuthorDeactivated}
+            className="p-2 rounded-sm"
             controls={['like', 'repost', 'workspace']}
           />
+        )
+      }}
+    </RecordWithSnapshots>
+  )
+}
+
+function useRecordCardQuery(uri: string) {
+  const labelerAgent = useLabelerAgent()
+  return useQuery({
+    retry: false,
+    queryKey: ['recordCard', { uri }],
+    queryFn: async () => {
+      const { data } = await labelerAgent.tools.ozone.moderation.getRecord({
+        uri,
+      })
+      return data
+    },
+  })
+}
+
+const ExternalRecordSimpleRenderers = new Map<
+  string,
+  (props: SimpleRecordProps) => JSX.Element
+>([
+  [CollectionId.SiteStandardDocument, SiteStandardDocument],
+  [CollectionId.SiteStandardPublication, SiteStandardPublication],
+  [CollectionId.SocialGrainGallery, SocialGrainGallery],
+  [CollectionId.SocialGrainPhoto, SocialGrainPhoto],
+  [CollectionId.PlaceStreamLivestream, PlaceStreamLivestream],
+])
+
+// Collections that get Appview context. Standalone photos stay simple-only.
+const ExternalRecordEnhancedViewCollections = new Set<string>([
+  CollectionId.SiteStandardDocument,
+  CollectionId.SiteStandardPublication,
+  CollectionId.SocialGrainGallery,
+  CollectionId.PlaceStreamLivestream,
+])
+
+function ExternalRecordCard({
+  uri,
+  authorDid,
+  collection,
+  Renderer,
+}: {
+  uri: string
+  authorDid: string
+  collection: string
+  Renderer: (props: SimpleRecordProps) => JSX.Element
+}) {
+  const { data: record, error } = useRecordCardQuery(uri)
+
+  return (
+    <RecordWithSnapshots uri={uri} className="pl-0">
+      {(snapshot) => {
+        const selected = snapshot ?? (error ? undefined : record)
+        // Keep current moderation labels when viewing historical content. If the
+        // record was deleted, use any labels retained with the archived view.
+        const labels = record?.labels ?? snapshot?.ozoneValue?.labels
+        const labelValues = Array.isArray(labels)
+          ? labels
+              .filter(
+                (label) => label && typeof label.val === 'string' && !label.neg,
+              )
+              .map(({ val }) => val)
+          : []
+        return (
+          <>
+            <RepoCard did={authorDid} />
+            {selected &&
+              ExternalRecordEnhancedViewCollections.has(collection) && (
+                <ExternalRecordEnhancedView
+                  uri={uri}
+                  cid={selected.cid}
+                  value={selected.value}
+                  labels={labelValues}
+                  collection={collection}
+                  isSnapshot={!!snapshot}
+                />
+              )}
+            {selected ? (
+              <Renderer
+                uri={uri}
+                cid={selected.cid}
+                value={selected.value}
+                authorDid={authorDid}
+                labels={labelValues}
+              />
+            ) : error ? (
+              <LoadingFailedDense
+                className="text-gray-600 mb-2"
+                error={error}
+                noPadding
+              />
+            ) : (
+              <LoadingDense />
+            )}
+          </>
         )
       }}
     </RecordWithSnapshots>
@@ -288,18 +461,7 @@ function BaseRecordCard({
   ) => JSX.Element
   fallbackRecord?: ToolsOzoneModerationDefs.RecordViewDetail
 }) {
-  const labelerAgent = useLabelerAgent()
-
-  const { data: record, error } = useQuery({
-    retry: false,
-    queryKey: ['recordCard', { uri }],
-    queryFn: async () => {
-      const { data } = await labelerAgent.tools.ozone.moderation.getRecord({
-        uri,
-      })
-      return data
-    },
-  })
+  const { data: record, error } = useRecordCardQuery(uri)
   if (error) {
     // If we have a fallback record (e.g., from snapshot), use it instead of showing error
     if (fallbackRecord) {
@@ -486,7 +648,7 @@ export const RepoCardView = ({
   const takendown = isRepoView && !!repo?.moderation.subjectStatus?.takendown
 
   return (
-    <div className="bg-white dark:bg-slate-800">
+    <div className="bg-white dark:bg-slate-800 p-2 rounded-sm">
       <div className="flex w-full space-x-4">
         <div className="flex-shrink-0">
           <ProfileAvatar
